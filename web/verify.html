@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="manifest.json"><title>SaKSI Verify</title>
+<style>body{font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:16px;background:#0e1116;color:#e6e9ee}
+textarea{width:100%;height:90px;background:#151a22;color:#e6e9ee;border:1px solid #333;border-radius:8px;font-size:11px}
+button{width:100%;padding:12px;font-size:16px;border:0;border-radius:10px;background:#5b8cff;color:#fff;margin:8px 0}
+#res{padding:16px;border-radius:12px;margin-top:10px;font-size:16px}.green{background:#123d2a}.red{background:#4a1616}.amber{background:#4a3a12}
+small{color:#8b95a5}</style></head><body>
+<h2>SaKSI साक्षी · Verify a record</h2>
+<small id="mode"></small>
+<p>1. Printed details on the paper (fields, as JSON):</p><textarea id="fields"></textarea>
+<p>2. SaKSI proof (from the QR):</p><textarea id="bundle"></textarea>
+<button onclick="go()">Check</button>
+<div id="res"></div>
+<p><small>What offline checking proves: this paper matches the log at the checkpoint time shown, co-signed by
+independent witnesses. What it can't prove: whether a newer version was issued after that. Go online to check.</small></p>
+<script type="module">
+import { verify } from './verify.js';
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+async function trust(){
+  try{const t=await (await fetch('/api/trust')).json(); localStorage.setItem('saksi_trust',JSON.stringify(t)); return t;}
+  catch{const t=localStorage.getItem('saksi_trust'); if(!t) throw new Error('Open once online to install the trusted keys'); return JSON.parse(t);}
+}
+document.getElementById('mode').textContent = navigator.onLine ? 'Online' : 'Offline (airplane mode OK)';
+document.getElementById('fields').value = localStorage.getItem('saksi_last_fields')||'';
+trust().catch(()=>{});
+window.go = async () => {
+  const r = document.getElementById('res');
+  try{
+    const fields = JSON.parse(document.getElementById('fields').value);
+    const bundle = JSON.parse(document.getElementById('bundle').value);
+    let latest = null;
+    if (navigator.onLine) { try{ latest=(await (await fetch(`/api/latest/${bundle.meta.dept}/${bundle.meta.record_id}`)).json()).version; }catch{} }
+    const out = await verify(fields, bundle, await trust(), latest);
+    const icon = {green:'🟢',amber:'🟡',red:'🔴'}[out.status];
+    r.className = out.status;
+    r.innerHTML = `${icon} <b>${out.status.toUpperCase()}</b><br>${out.reason}` +
+      (out.checkpoint_time_ms?`<br><small>Checkpoint: ${new Date(out.checkpoint_time_ms).toLocaleString()} · witnesses: ${out.signers.join(', ')}</small>`:'');
+  }catch(e){ r.className='red'; r.textContent='Could not read input: '+e.message; }
+};
+</script></body></html>

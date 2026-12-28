@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SaKSI certificate (SYNTHETIC)</title>
+<style>body{font-family:Georgia,serif;max-width:720px;margin:24px auto;padding:24px;border:2px solid #333}
+h2{margin:0}.syn{color:#b00;font-weight:bold}table{width:100%;margin:14px 0;border-collapse:collapse}td{border:1px solid #999;padding:6px}
+textarea{width:100%;height:140px;font-size:10px}</style></head><body>
+<h2 id="title">Record</h2><p class="syn">SYNTHETIC DEMO RECORD — NOT A REAL GOVERNMENT DOCUMENT</p>
+<table id="f"></table>
+<p><b>SaKSI proof</b> (will be printed as a QR code; for now copy this into the verifier):</p>
+<textarea id="b" readonly></textarea>
+<p><a id="v" href="#">Open phone verifier with this record →</a></p>
+<script>
+const q=new URLSearchParams(location.search);
+fetch(`/api/bundle/${q.get('dept')}/${q.get('id')}`).then(r=>r.json()).then(b=>{
+ document.getElementById('title').textContent=`${b.meta.record_type} · ${b.meta.record_id} · v${b.meta.version}`;
+ document.getElementById('f').innerHTML=Object.entries(b.printed_fields).map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+ const qr={...b}; delete qr.printed_fields;            // the QR never carries the readable fields
+ document.getElementById('b').value=JSON.stringify(qr);
+ localStorage.setItem('saksi_last_fields',JSON.stringify(b.printed_fields));
+ document.getElementById('v').href='/verify.html';
+});
+</script></body></html>

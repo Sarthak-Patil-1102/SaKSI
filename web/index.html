@@ -1,0 +1,56 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SaKSI · Team Aerox</title>
+<style>
+:root{--bg:#0e1116;--card:#151a22;--line:#262d38;--txt:#e6e9ee;--mut:#8b95a5;--ok:#3ecf8e;--bad:#ff5d5d;--amb:#f5b942;--acc:#5b8cff}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--txt)}
+header{display:flex;gap:16px;align-items:center;padding:14px 22px;border-bottom:1px solid var(--line)}
+header b{font-size:20px}.pill{padding:3px 10px;border-radius:99px;font-size:13px;border:1px solid var(--line)}
+main{display:grid;grid-template-columns:1.3fr 1fr;gap:14px;padding:14px 22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+h3{margin:0 0 10px;font-size:15px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:5px;border-bottom:1px solid var(--line);text-align:left}
+code{font-size:11px;color:#9fb6ff}.ok{color:var(--ok)}.bad{color:var(--bad)}.amb{color:var(--amb)}
+button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:7px 11px;margin:3px 2px;cursor:pointer;font-size:13px}
+button.red{background:#b83232}.alert{border-left:3px solid var(--bad);padding:6px 10px;margin:6px 0;background:#2a1515;border-radius:6px;font-size:13px}
+.w{display:inline-block;margin-right:10px}a{color:#9fb6ff}
+</style></head><body>
+<header><b>SaKSI साक्षी</b><span class="mut">tamper-evident government records · Team Aerox</span>
+<span class="pill" id="cp"></span><span class="pill" id="health"></span></header>
+<main>
+<section>
+ <div class="card"><h3>Departments (their own databases)</h3><div id="depts"></div></div>
+ <div class="card" style="margin-top:14px"><h3>Transparency log (latest entries · hashes only, no personal data)</h3>
+ <table><thead><tr><th>#</th><th>Dept</th><th>Record</th><th>v</th><th>Kind</th><th>Leaf hash</th></tr></thead><tbody id="log"></tbody></table></div>
+</section>
+<section>
+ <div class="card"><h3>Witnesses (2 of 3 must co-sign)</h3><div id="wit"></div></div>
+ <div class="card" style="margin-top:14px"><h3>Alerts (auditor · monitors · witnesses)</h3><div id="alerts"></div></div>
+ <div class="card" style="margin-top:14px"><h3>Attack lab</h3>
+  <button class="red" onclick="atk('insider_edit')">Insider edits 7/12 owner in DB</button>
+  <button class="red" onclick="atk('rewrite_history')">Log operator rewrites history</button>
+  <button class="red" onclick="atk('split_view')">Split view (2 witnesses collude)</button>
+  <button class="red" onclick="atk('freeze',{on:true})">Freeze the log</button>
+  <button onclick="atk('freeze',{on:false})">Unfreeze</button>
+  <button class="red" onclick="swap()">File owner swap as "typo fix"</button>
+ </div>
+</section></main>
+<script>
+const $=id=>document.getElementById(id);
+async function load(){
+ const s=await (await fetch('/api/state')).json();
+ const cp=s.checkpoint; $('cp').textContent=cp?`checkpoint · size ${cp.size} · ${Object.keys(cp.witness_sigs).length} witness sigs`:'no checkpoint';
+ $('health').innerHTML=s.alerts.length?'<span class="bad">⚠ '+s.alerts.length+' alerts</span>':'<span class="ok">● all checks passing</span>';
+ $('depts').innerHTML=Object.entries(s.departments).map(([c,d])=>`<b>${d.name}</b><table>`+d.records.map(r=>{
+   const f=r.fields;const who=f.owner||f.student||f.applicant;
+   return `<tr><td>${r.record_id}</td><td>v${r.version}</td><td>${who}</td><td><a href="/certificate.html?dept=${c}&id=${r.record_id}" target="_blank">print</a></td></tr>`}).join('')+'</table>').join('<br>');
+ $('log').innerHTML=s.entries.reverse().map(e=>`<tr><td>${e.index}</td><td>${e.body.dept||''}</td><td>${e.body.record_id||''}</td><td>${e.body.version||''}</td><td>${e.body.kind||''}${e.body.change_check?` <span class="${e.body.change_check.risk=='HIGH'?'bad':e.body.change_check.risk=='MEDIUM'?'amb':'ok'}">${e.body.change_check.risk}</span>`:''}</td><td><code>${e.leaf_hash.slice(0,16)}…</code></td></tr>`).join('');
+ $('wit').innerHTML=s.witnesses.map(w=>`<span class="w">${w.online?'🟢':'⚫'} ${w.name} (signed up to ${w.last_size}) <button onclick="atk('witness',{name:'${w.name}',online:${!w.online}})">${w.online?'take offline':'bring online'}</button></span>`).join('<br>');
+ $('alerts').innerHTML=s.alerts.length?s.alerts.slice().reverse().map(a=>`<div class="alert"><b>${a.kind}</b> ${a.monitor||a.witness||a.dept||''}<br>${a.detail}</div>`).join(''):'<span class="ok">No alerts. History intact.</span>';
+}
+async function atk(k,b){await fetch('/api/attack/'+k,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});load();}
+async function swap(){
+ const s=await (await fetch('/api/state')).json(); const r=s.departments['REV-PUNE'].records[0];
+ const res=await fetch('/api/correct',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dept:'REV-PUNE',record_id:r.record_id,fields:{...r.fields,owner:'Corrupt Buyer'},reason:'clerical typo fix u/s 155'})});
+ alert(res.ok?'Accepted':'BLOCKED by Change Check: '+(await res.json()).detail); load();}
+load(); setInterval(load,2000);
+</script></body></html>
