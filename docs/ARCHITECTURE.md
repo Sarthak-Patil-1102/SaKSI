@@ -1,8 +1,8 @@
-# SaKSI architecture (v0.1 — walking skeleton)
+# SaKSI architecture (v0.2)
 
 ```
  Department DB (unchanged)          Witnesses (2 of 3 co-sign)
- Revenue · Education · RTI          Court · CAG · State-B
+ Revenue · Education · RTI · Health · Procurement   Court · CAG · State-B
         │ issue / correct                ▲ consistency proof
         ▼                                │
    Adapter ──► Transparency log ──► signed checkpoint (size, root, time)
@@ -17,12 +17,26 @@
 
 ## Data formats
 - **Log entry** (public, no personal data): `type, dept, record_type, record_id, version, kind
-  (issue|correct), field_hashes{field: sha256}, prev_leaf, officer, reason, issued_ms, change_check?`
+  (issue|correct|revoke), field_hashes{field: sha256}, prev_leaf, officer, officer_key, officer_sig, reason,
+  issued_ms, change_check?, approvals?, second_officer?, second_key?, second_sig?, claimed_ms?`
+- **Other entry types**: `key_event`, `blocked_change`, `rti_application`, `rti_answer`, `tender_open`,
+  `bid_commit`, `tender_close`, `bid_reveal`. All are signed by an officer (key events by the department key).
 - **Leaf hash** = SHA-256(0x00 ‖ canonical(entry)) · **Node** = SHA-256(0x01 ‖ L ‖ R)
-- **Checkpoint**: `origin, size, root, timestamp_ms` signed by the log; `witness_sigs{name: sig}`
-- **QR bundle** (~1.3 KB): `salts, meta (entry minus field_hashes), index, proof, checkpoint`.
-  The phone recomputes `field_hashes` from the printed fields — a hash in the QR is never trusted.
+- **Checkpoint**: `origin, size, root, timestamp_ms, map_root` signed by the log; `witness_sigs{name: sig}`
+- **QR** (~1.1 KB in the demo, ~1.4 KB at 1 lakh records): `fields, salts, meta (entry minus field_hashes), index,
+  proof, checkpoint` with 2 witness signatures. `"SK1:" + base45(length | zlib(JSON) | raw hashes and signatures)`.
+  The phone recomputes `field_hashes` from the fields (a hash in the QR is never trusted), then the person
+  compares the fields on screen with the paper.
+- **Latest-version map** (`record_map.py`): sparse Merkle tree, record ID -> latest version. Its root is in the
+  checkpoint. Witnesses sign that root; monitors rebuild the map from the log and check it is right.
+- **Phone lists**: officer keys and newer versions, signed by the log and saved for offline use. The log and
+  witness keys are pinned on first use, and a later change shows a warning.
 - **Canonical encoding**: sorted keys, no spaces, UTF-8, Unicode NFC, integers only (JCS subset).
 
 ## Proof sizes
 Inclusion proof = ⌈log₂ n⌉ × 32 bytes → 544 B at 1 lakh records, 960 B at 100 crore.
+
+## Scaling
+`tree.py` keeps finished subtrees, so roots and proofs need about log2(n) hashes. Known limits of this prototype:
+the auditor re-reads the whole log on every tick, and the latest-version map is rebuilt after each change (see
+METRICS.md). For crores of records, use change-data capture for the auditor and serve the log as static tiles.
