@@ -67,7 +67,7 @@ Measured results: [docs/METRICS.md](docs/METRICS.md). Try to beat it: [docs/BREA
 | `saksi/merkle.py`, `log.py`, `keys.py`, `canon.py` | Merkle log (RFC 6962/9162), proofs, signed checkpoints, canonical encoding | Sarthak Patil |
 | `saksi/records.py`, `departments.py`, `auditor.py` | Salted per-field hashing, 3 synthetic departments, DB-vs-log auditor | Piyush Pitre |
 | `saksi/witness.py`, `monitor.py`, `change_check.py` | 2-of-3 witness co-signing, monitors (split view, rollback, freeze), Smart Change Check | Saloni Srivastav |
-| `saksi/registry.py`, `record_map.py`, `tree.py`, `qr.py`, `rti.py`, `tenders.py`, `evidence.py`, `vc.py`, `note.py`, `anchor.py`, `remote_witness.py`, `federation.py`, `patterns.py`, `web/console.html`, `web/receipt.html`, `web/qr.js`, `web/i18n.js`, `scripts/` | Officer keys, latest-version proofs, QR, RTI, tenders, evidence pack, standard formats, console, benchmark | Piyush Pitre |
+| `saksi/registry.py`, `record_map.py`, `tree.py`, `qr.py`, `rti.py`, `tenders.py`, `evidence.py`, `vc.py`, `note.py`, `anchor.py`, `remote_witness.py`, `federation.py`, `patterns.py`, `web/console.html`, `web/receipt.html`, `web/qr.js`, `web/i18n.js`, `web/style.css`, `web/ui.js`, `scripts/` | Officer keys, latest-version proofs, QR, RTI, tenders, evidence pack, standard formats, console, benchmark | Piyush Pitre |
 | `saksi/system.py`, `verifier.py`, `server.py`, `web/` | Wiring, reference verifier, API, dashboard, offline phone verifier, attack lab | Khadija Godme |
 
 Docs: [Architecture](docs/ARCHITECTURE.md) · [Threat model](docs/THREAT_MODEL.md) · [Data](docs/DATA_GENERATION.md) · [Demo script](docs/DEMO_SCRIPT.md) · [Security notes](SECURITY.md)

@@ -1,20 +1,24 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="icon.svg"><title>SaKSI certificate (SYNTHETIC)</title>
-<style>body{font-family:Georgia,serif;max-width:720px;margin:24px auto;padding:24px;border:2px solid #333}
-h2{margin:0}.syn{color:#b00;font-weight:bold}table{width:100%;margin:14px 0;border-collapse:collapse}td{border:1px solid #999;padding:6px}
-textarea{width:100%;height:140px;font-size:10px}#qr{display:block;width:95mm;max-width:100%;margin:8px auto}
-@media print{.screen{display:none}body{margin:0;border:0}}</style></head><body>
-<h2 id="title">Record</h2><p class="syn">SYNTHETIC DEMO RECORD — NOT A REAL GOVERNMENT DOCUMENT</p>
+<link rel="stylesheet" href="style.css"><style>
+body{max-width:760px;margin:24px auto;padding:0 16px}.paper{position:relative;background:#fff;border:1px solid var(--ink);outline:1px solid var(--ink);outline-offset:-7px;padding:44px 48px 36px;overflow:hidden}
+#rose{position:absolute;right:-120px;top:-120px;width:380px;color:var(--indigo);opacity:.28}#title{font-size:32px;position:relative;max-width:75%}.syn{color:var(--bad);font-weight:600;margin:10px 0 22px;position:relative;max-width:75%}
+#f{position:relative;font-size:17px}#f td:first-child{width:34%;color:var(--mut)}#qr,#sqr{display:block;width:95mm;max-width:100%;margin:18px auto 0}.proof{margin-top:24px}
+.screen{padding:20px 0}.screen textarea{width:100%;height:140px;font-size:12px}details{margin:14px 0}summary{cursor:pointer}#pick label{margin-right:18px;white-space:nowrap}
+@media(max-width:600px){.paper{padding:28px 22px}}@media print{.screen{display:none}body{margin:0;padding:0;max-width:none}#rose{print-color-adjust:exact}}</style></head><body><div class="paper"><div id="rose"></div>
+<h1 id="title">Record</h1><p class="syn">SYNTHETIC DEMO RECORD — NOT A REAL GOVERNMENT DOCUMENT</p>
 <table id="f"></table>
-<p><b>SaKSI proof</b> · scan with SaKSI Verify, then compare the details on the phone with this paper.</p>
-<img id="qr" alt="QR code with the record's details, proof and signed checkpoint">
+<p class="proof">Scan with SaKSI Verify, then compare the details on the phone with this paper.</p>
+<img id="qr" alt="QR code with the record's details, proof and signed checkpoint"></div>
 <div class="screen">
-<button onclick="print()">Print</button> <button id="forge">Demo: print a forged copy with this real QR</button>
+<button onclick="print()">Print</button> <button id="forge" class="red">Demo: print a forged copy with this real QR</button>
 <details id="share"><summary>Share only some details</summary><p>Tick what you want to show. The rest stays hidden, and the phone says so.</p><div id="pick"></div><img id="sqr" alt="QR code with only the chosen details" style="display:none;width:95mm;max-width:100%"></details>
 <details><summary>Proof as text (without the printed fields)</summary><textarea id="b" readonly></textarea></details>
-<p><a id="v" href="verify.html">Open phone verifier with this record →</a></p></div>
+<p><a id="v" href="verify.html">Open phone verifier with this record</a></p></div>
 <script type="module">
 import { label } from "./i18n.js";
+import { rosette } from "./ui.js";
+document.getElementById("rose").innerHTML = rosette();
 const q=new URLSearchParams(location.search), $=id=>document.getElementById(id);
 const path=`${encodeURIComponent(q.get('dept'))}/${encodeURIComponent(q.get('id'))}`;
 function draw(f){$('f').replaceChildren(...Object.entries(f).filter(([k])=>k!=="synthetic").map(([k,v])=>{const r=document.createElement('tr');

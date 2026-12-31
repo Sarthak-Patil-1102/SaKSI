@@ -1,17 +1,18 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="manifest" href="manifest.json"><title>SaKSI Verify</title><link rel="icon" href="icon.svg">
-<style>body{font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:16px;background:#0e1116;color:#e6e9ee}
-textarea,input[type=text]{width:100%;box-sizing:border-box;background:#151a22;color:#e6e9ee;border:1px solid #333;border-radius:8px;padding:8px;margin:4px 0}
-textarea{height:90px;font-size:11px}
-button,.btn{display:block;width:100%;box-sizing:border-box;text-align:center;padding:12px;font-size:16px;border:0;border-radius:10px;background:#3f6fe0;color:#fff;margin:8px 0;cursor:pointer}
-.plain{background:#262d38}.yes{background:#1d7a4f}.no{background:#a83232}
-.box{padding:16px;border-radius:12px;margin-top:10px;font-size:16px}.green{background:#123d2a}.red{background:#5a1a1a}.amber{background:#4a3a12}.info{background:#1a2333}
-.big{font-size:20px;font-weight:bold}small{color:#a3adbc}video{width:100%;border-radius:12px}
-header{display:flex;justify-content:space-between;align-items:center;gap:8px}select{background:#151a22;color:#e6e9ee;border:1px solid #333;border-radius:8px;padding:6px}
-table{width:100%;border-collapse:collapse;margin:8px 0;font-size:18px}td{padding:7px 4px;border-bottom:1px solid #ffffff22;overflow-wrap:anywhere}td:first-child{color:#b9c2cf;font-size:14px;width:38%}
-[hidden]{display:none!important}details{margin:12px 0}</style></head><body>
-<header><b>SaKSI साक्षी</b><select id="lang" aria-label="Language"><option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option></select></header>
-<h2 id="head" data-t="title"></h2><p id="banksub" data-t="bank_sub" hidden></p>
+<link rel="stylesheet" href="style.css"><style>
+body{min-height:100vh}.page{max-width:480px;margin:0 auto;padding:18px 18px 40px}header{display:flex;justify-content:space-between;align-items:center;margin-bottom:34px}header .brand{margin:0}select{padding:7px 10px;border-radius:99px}
+#head{font-size:34px;margin-bottom:8px}#mode{display:block;margin-bottom:16px}textarea,input[type=text]{width:100%;margin:4px 0 10px}textarea{height:90px;font-size:13px}
+button,.btn{display:flex;width:100%;min-height:50px;font-size:17px;margin:10px 0}.btn{align-items:center;justify-content:center;border-radius:99px;cursor:pointer}
+.plain{background:linear-gradient(#fff,#f3f3f6);color:var(--ink);border:1px solid #d5d5de}.yes{background:var(--ok);border-color:var(--ok)}.no{background:var(--bad);border-color:var(--bad)}
+.box{padding:20px;border-radius:22px;margin-top:16px;border:1px solid transparent}.box.green{background:var(--ok);color:#fff}.box.red{background:var(--bad);color:#fff}.box.amber{background:#f5c65f}.box.info{background:#fff;border-color:var(--line)}
+.box.green small,.box.red small,.box.amber small{color:inherit;opacity:.9}.box.green .plain,.box.red .plain,.box.amber .plain{background:#ffffff22;color:inherit;border-color:currentColor}
+.big{font:400 25px/1.25 var(--serif)}.mark{display:block;width:44px;height:44px;margin-bottom:12px}.box p{margin:10px 0}video{width:100%;border-radius:22px;margin-top:6px}
+table{margin:12px 0;font-size:18px}td{border-color:#8884;padding-right:8px}td:first-child{color:inherit;opacity:.75;font-size:15px;width:38%}caption{text-align:left;padding-bottom:8px;color:var(--mut)}
+details{margin:12px 0;border-top:1px solid var(--line);padding-top:12px}summary{cursor:pointer}
+</style></head><body class="glow"><div class="page">
+<header><a class="brand" href="verify.html">SaKSI साक्षी</a><select id="lang" aria-label="Language"><option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option></select></header>
+<h1 id="head" data-t="title"></h1><p id="banksub" data-t="bank_sub" hidden></p>
 <small id="mode"></small>
 <div id="keys" class="box amber" hidden></div>
 <video id="cam" playsinline muted hidden></video>
@@ -26,7 +27,7 @@ table{width:100%;border-collapse:collapse;margin:8px 0;font-size:18px}td{padding
 <details id="find"><summary data-t="lookup"></summary>
 <label><span data-t="dept"></span><input type="text" id="dept" value="REV-PUNE"></label><label><span data-t="rid"></span><input type="text" id="rid"></label>
 <button id="look" data-t="search"></button><div id="found"></div></details>
-<p><small data-t="limits"></small></p>
+<p><small data-t="limits"></small></p></div>
 <script src="vendor/jsQR.js"></script>
 <script type="module">
 import { verify, checkCheckpoint, checkLists, verifyConsistency, verifyMapProof, verifyReceipt, unhex } from './verify.js';
@@ -93,7 +94,8 @@ function voice() {
   return null;
 }
 function speakButton(text) {
-  const b = el('button', 'plain', '🔊 ' + t('speak'));
+  const b = el('button', 'plain speak', t('speak'));
+  b.insertAdjacentHTML('afterbegin', '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8v4h3l4 3V5L6 8zM13 7.5a4 4 0 010 5M15.500 5a7.500 7.500 0 010 10"/></svg>');
   b.onclick = () => {
     const v = voice(); if (!v) { b.textContent = t('no_voice'); return; }
     speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.voice = v; u.lang = v.lang; u.rate = .95; window.saksiSpoken = text; speechSynthesis.speak(u);
@@ -103,9 +105,10 @@ function speakButton(text) {
 window.speechSynthesis?.getVoices();
 
 // ---- results
-const ICON = { green: '🟢', amber: '🟡', red: '🔴', info: 'ℹ️' };
+const ICON = { green: 'M14 23l6 6 11-13', amber: 'M22 13v12M22 31v.1', red: 'M15 15l14 14M29 15L15 29', info: 'M22 20v11M22 13v.1' };
+const mark = s => `<svg class="mark" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="22" cy="22" r="20" stroke-width="2"/><path d="${ICON[s]}"/></svg>`;
 function show(status, code, more = () => []) {
-  redraw = () => { const b = el('div', 'box ' + status); b.append(el('div', 'big', `${ICON[status]} ${t(code)}`), ...more(), speakButton(t(code))); $('res').replaceChildren(b); };
+  redraw = () => { const b = el('div', 'box ' + status); b.innerHTML = mark(status); b.append(el('div', 'big', t(code)), ...more(), speakButton(t(code))); $('res').replaceChildren(b); };
   redraw(); $('res').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 // The bank's rule: accept only a complete, latest land record with a good proof and no open alarm.
@@ -132,14 +135,14 @@ function whoButton(o) {
     try {
       const list = await net(`/api/access/${encodeURIComponent(o.dept)}/${encodeURIComponent(o.record_id)}`), d = el('div');
       if (!list.length) d.textContent = t('nobody');
-      for (const a of list.slice(-10).reverse()) d.append(el('div', '', `${new Date(a.time_ms).toLocaleString()} · ${a.officer} · ${a.purpose} (#${a.index})`));
+      for (const a of list.slice(-10).reverse()) d.append(el('div', '', `${new Date(a.time_ms).toLocaleString()}, ${a.officer}, ${a.purpose} (#${a.index})`));
       b.replaceWith(d);
     } catch { b.textContent = t('bank_online'); }
   };
   return b;
 }
 const facts = o => () => {
-  const s = el('small'); s.append(`${o.record_id} · ${t('version')} ${o.version}${o.latest ? ' → ' + o.latest : ''}`, el('br'), `${t('time')} ${new Date(o.checkpoint_time_ms).toLocaleString()}`, el('br'),
+  const s = el('small'); s.append(`${o.record_id}, ${t('version')} ${o.version}${o.latest ? ' → ' + o.latest : ''}`, el('br'), `${t('time')} ${new Date(o.checkpoint_time_ms).toLocaleString()}`, el('br'),
     `${t('witnesses')}: ${o.signers.join(', ')}`, el('br'), `${t('officer')}: ${o.officers.join(', ')}`);
   if (o.hidden.length) s.append(el('br'), `${t('hidden')}: ${o.hidden.map(k => label(k, L)).join(', ')}`);
   return navigator.onLine ? [s, whoButton(o)] : [s]; };

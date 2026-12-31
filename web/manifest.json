@@ -1,3 +1,3 @@
 {"name": "SaKSI Verify", "short_name": "SaKSI", "start_url": "verify.html", "display": "standalone",
- "background_color": "#0e1116", "theme_color": "#0e1116",
+ "background_color": "#fcfcfd", "theme_color": "#fcfcfd",
  "icons": [{"src": "icon.svg", "sizes": "any", "type": "image/svg+xml"}]}
