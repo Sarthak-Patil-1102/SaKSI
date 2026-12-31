@@ -12,6 +12,8 @@ from dataclasses import dataclass, asdict, field
 from . import merkle
 from .canon import canonical
 from .keys import KeyPair, verify
+from .record_map import RecordMap
+from .tree import CachedTree
 
 
 @dataclass
@@ -22,11 +24,15 @@ class Checkpoint:
     timestamp_ms: int
     log_sig: str = ""
     witness_sigs: dict = field(default_factory=dict)   # witness name -> signature
+    map_root: str = ""   # hex root of the latest-version map ("" while no record is logged)
 
     def message(self) -> bytes:
         """The exact bytes the log and the witnesses sign."""
-        return canonical({"origin": self.origin, "size": self.size,
-                          "root": self.root, "timestamp_ms": self.timestamp_ms})
+        msg = {"origin": self.origin, "size": self.size,
+               "root": self.root, "timestamp_ms": self.timestamp_ms}
+        if self.map_root:
+            msg["map_root"] = self.map_root
+        return canonical(msg)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -58,6 +64,10 @@ class TransparencyLog:
         self.key = key or KeyPair("log")
         self._leaves: list[bytes] = [bytes.fromhex(h) for (h,) in
                                      self.db.execute("SELECT leaf_hash FROM entries ORDER BY idx")]
+        self._tree = CachedTree(self._leaves)
+        self.map = RecordMap()
+        for e in self.entries():
+            self.map.add_entry(e["body"], e["leaf_hash"])
 
     # ---- writing -------------------------------------------------------
     def append(self, body: dict) -> int:
@@ -69,6 +79,8 @@ class TransparencyLog:
                         (idx, data.decode(), lh.hex()))
         self.db.commit()
         self._leaves.append(lh)
+        self._tree.append(lh)
+        self.map.add_entry(body, lh.hex())
         return idx
 
     # ---- reading -------------------------------------------------------
@@ -89,20 +101,21 @@ class TransparencyLog:
 
     def root(self, size: int | None = None) -> bytes:
         n = self.size if size is None else size
-        return merkle.root(self._leaves[:n])
+        return self._tree.root(n) if 0 < n <= self.size else merkle.root(self._leaves[:n])
 
     def checkpoint(self) -> Checkpoint:
-        cp = Checkpoint(self.origin, self.size, self.root().hex(), int(time.time() * 1000))
+        cp = Checkpoint(self.origin, self.size, self.root().hex(), int(time.time() * 1000),
+                        map_root=self.map.root_hex())
         cp.log_sig = self.key.sign(cp.message())
         return cp
 
     def inclusion_proof(self, idx: int, size: int | None = None) -> list[str]:
         n = self.size if size is None else size
-        return [h.hex() for h in merkle.inclusion_proof(idx, self._leaves[:n])]
+        return [h.hex() for h in self._tree.inclusion_proof(idx, n)]
 
     def consistency_proof(self, old_size: int, new_size: int | None = None) -> list[str]:
         n = self.size if new_size is None else new_size
-        return [h.hex() for h in merkle.consistency_proof(old_size, self._leaves[:n])]
+        return [h.hex() for h in (self._tree.consistency_proof(old_size, n) if old_size else [])]
 
 
 def check_checkpoint_sigs(cp: Checkpoint, log_pub: str, witness_pubs: dict, quorum: int = 2) -> tuple[bool, str]:

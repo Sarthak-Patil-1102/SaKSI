@@ -14,9 +14,10 @@ from .log import Checkpoint
 
 
 class Witness:
-    def __init__(self, name: str, log_pub: str, max_future_ms: int = 60_000) -> None:
+    def __init__(self, name: str, log_pub: str, max_future_ms: int = 60_000,
+                 key: KeyPair | None = None) -> None:
         self.name = name
-        self.key = KeyPair(name)
+        self.key = key or KeyPair(name)
         self.log_pub = log_pub
         self.max_future_ms = max_future_ms
         self.last: Checkpoint | None = None
@@ -45,5 +46,5 @@ class Witness:
                 return self._refuse("HISTORY_REWRITTEN",
                                     f"new tree (size {cp.size}) does not extend the one signed "
                                     f"at size {self.last.size}")
-        self.last = Checkpoint(cp.origin, cp.size, cp.root, cp.timestamp_ms, cp.log_sig)
+        self.last = Checkpoint(cp.origin, cp.size, cp.root, cp.timestamp_ms, cp.log_sig, map_root=cp.map_root)
         return self.key.sign(cp.message()), None

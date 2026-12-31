@@ -10,8 +10,8 @@ import difflib
 import re
 import unicodedata
 
-IDENTITY_FIELDS = {"owner", "student", "applicant"}
-PROTECTED_FIELDS = {"survey_no", "university", "degree"}
+IDENTITY_FIELDS = {"owner", "student", "applicant", "holder", "awarded_to"}
+PROTECTED_FIELDS = {"survey_no", "university", "degree", "year", "cgpa_x100", "licence_type", "amount_lakh"}
 TYPO_WORDS = re.compile(r"typo|clerical|spelling|section\s*155|s\.?\s*155|kalam\s*155", re.I)
 
 
@@ -28,6 +28,30 @@ def similarity(a: str, b: str) -> float:
     if sorted(str(a).lower().split()) == sorted(str(b).lower().split()):
         return 1.0                                  # same words, different order
     return difflib.SequenceMatcher(None, na, nb).ratio()
+
+
+# Real names that are one or two letters apart. Spelling similarity alone would call these typos.
+KNOWN_NAMES = set("""asha usha isha nisha ravi rani ramesh suresh naresh mahesh ganesh dinesh rajesh sanjay sanjana
+vijay ajay vikas vikram sunita sunil anita anil amita amit kavita savita lalita rohit mohit rahul rohan sohan mohan
+pooja puja meera neera sita gita rita patil patel pawar jadhav yadav shinde more mane kale kadam
+आशा उषा निशा सुनीता अनिता सुनील अनिल रमेश सुरेश गणेश महेश पाटील पटेल पवार जाधव यादव""".split())
+SAME_NAME = [{"pooja", "puja"}]
+
+
+def different_person(a: str, b: str) -> bool:
+    """True when a word was swapped for another real name, or its first letter changed."""
+    wa, wb = str(a).lower().split(), str(b).lower().split()
+    if sorted(wa) == sorted(wb):
+        return False
+    if len(wa) != len(wb):
+        return False                                    # initials or a middle name added: similarity decides
+    for x, y in zip(wa, wb):
+        x, y = unicodedata.normalize("NFC", x), unicodedata.normalize("NFC", y)
+        if x == y or {x, y} in SAME_NAME:
+            continue
+        if x[0] != y[0] or (x in KNOWN_NAMES and y in KNOWN_NAMES):
+            return True
+    return False
 
 
 REQUIRED = {"LOW": [], "MEDIUM": ["deed_no", "owner_otp"],
@@ -49,7 +73,7 @@ def check(old: dict, new: dict, reason: str, approvals: dict | None = None) -> d
     for f in changed:
         if f in IDENTITY_FIELDS:
             sim = similarity(old.get(f, ""), new.get(f, ""))
-            if sim >= 0.8:
+            if sim >= 0.8 and not different_person(old.get(f, ""), new.get(f, "")):
                 category = "typo"
                 reasons.append(f"'{f}' changed slightly (similarity {sim:.2f}): looks like a spelling fix")
             elif claimed_typo:

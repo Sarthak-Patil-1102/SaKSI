@@ -27,6 +27,15 @@ class KeyPair:
                                                    serialization.PublicFormat.Raw)
         return b64(raw)
 
+    def private_b64(self) -> str:
+        """Raw private key, only for saving to the local (git-ignored) data folder."""
+        return b64(self._priv.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
+                                            serialization.NoEncryption()))
+
+    @classmethod
+    def from_private_b64(cls, name: str, private: str) -> "KeyPair":
+        return cls(name, Ed25519PrivateKey.from_private_bytes(unb64(private)))
+
     def sign(self, msg: bytes) -> str:
         return b64(self._priv.sign(msg))
 

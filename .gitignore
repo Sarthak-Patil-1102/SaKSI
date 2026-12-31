@@ -2,3 +2,7 @@
 .venv/
 __pycache__/
 .pytest_cache/
+saksi-data/
+saksi-data-separate/
+anchors/
+*.pem
