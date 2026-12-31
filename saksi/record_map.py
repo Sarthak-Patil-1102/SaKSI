@@ -35,11 +35,16 @@ def _bit(key: bytes, depth: int) -> int:
 class RecordMap:
     def __init__(self) -> None:
         self.state: dict[tuple[str, str], dict] = {}
+        self._past: dict[tuple[str, str], list] = {}    # every accepted version: (log index, state)
+        self._count = 0                                 # entries fed so far = index of the next one
         self._items: dict[bytes, bytes] = {}
         self._nodes: dict | None = None          # cached node hashes, keyed by (depth, first position)
 
     def add_entry(self, body: dict, leaf_hex: str) -> None:
         """Feed one log entry. Anyone holding the log can rebuild the same map."""
+        index, self._count = self._count, self._count + 1
+        if body.get("type") == "disown" and body.get("second_officer"):
+            self._disown(body)
         if body.get("type") != "record":
             return
         rid = (body["dept"], body["record_id"])
@@ -48,8 +53,24 @@ class RecordMap:
             return                               # a second "v1" never replaces the real chain
         status = "revoked" if body.get("kind") == "revoke" else "active"
         self.state[rid] = {"latest": body["version"], "leaf": leaf_hex, "status": status}
+        self._past.setdefault(rid, []).append((index, self.state[rid]))
         self._items[map_key(*rid)] = map_value(body["version"], leaf_hex, status)
         self._nodes = None
+
+    def _disown(self, body: dict) -> None:
+        """Forged entries stay in the log, but the record goes back to its last genuine version."""
+        bad = set(body["entries"])
+        for rid, past in list(self._past.items()):
+            if rid[0] != body["dept"] or not any(i in bad for i, _ in past):
+                continue
+            keep = [(i, st) for i, st in past if i not in bad]
+            self._nodes = None
+            if keep:
+                st = keep[-1][1]
+                self._past[rid], self.state[rid] = keep, st
+                self._items[map_key(*rid)] = map_value(st["latest"], st["leaf"], st["status"])
+            else:
+                del self._past[rid], self.state[rid], self._items[map_key(*rid)]
 
     def _build(self) -> None:
         self._keys = sorted(self._items)

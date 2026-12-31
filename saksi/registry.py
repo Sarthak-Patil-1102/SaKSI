@@ -110,3 +110,17 @@ def check_entry_signatures(body: dict, index: int, keys: dict) -> tuple[bool, st
     if len(pairs) == 2 and body["second_officer"] == body["officer"]:
         return False, "the second officer must be a different person"
     return True, f"signed by {body['officer']}" + (f" and {body['second_officer']}" if len(pairs) == 2 else "")
+
+
+def disowned_entries(entries: list[dict], keys: dict) -> dict:
+    """{dept: [log indexes]} that a department has publicly declared forged, after a key was stolen.
+
+    Needs two officers: otherwise a thief with one stolen key could disown genuine records.
+    """
+    dept_of = {e["index"]: e["body"].get("dept") for e in entries if e["body"].get("type") == "record"}
+    out: dict[str, set] = {}
+    for e in entries:
+        b = e["body"]
+        if b.get("type") == "disown" and b.get("second_officer") and check_entry_signatures(b, e["index"], keys)[0]:
+            out.setdefault(b["dept"], set()).update(i for i in b["entries"] if dept_of.get(i) == b["dept"])
+    return {d: sorted(x) for d, x in out.items()}

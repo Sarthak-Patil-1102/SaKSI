@@ -10,6 +10,8 @@ so papers printed before a restart still verify.
 from __future__ import annotations
 
 import datetime as dt
+import functools
+import inspect
 import json
 import os
 import random
@@ -23,11 +25,11 @@ from .witness import Witness
 from .monitor import Monitor
 from .departments import Department, fake_712, fake_degree, fake_rti, fake_licence, fake_tender
 from .auditor import audit
-from .registry import KeyRegistry, officer_keys
+from .registry import KeyRegistry, disowned_entries, officer_keys
 from .rti import RtiDesk
 from .tenders import TenderDesk
 from .canon import canonical
-from . import change_check, evidence, merkle, note, vc, verifier
+from . import change_check, evidence, note, patterns, vc, verifier
 
 # code, name, record type, officer, second officer, ID prefix, generator
 DEPTS = [
@@ -41,10 +43,30 @@ STATE_B = [("REV-STB", "Revenue, State B (7/12)", "7/12", "patwari_01", "tehsild
 WITNESSES = ("Court", "CAG", "State-B")
 
 
+def _atomic(cls):
+    """Every public operation holds the lock from start to finish.
+
+    Without this, a second request could run between "entry added" and "checkpoint signed", and be refused.
+    """
+    def locked(fn):
+        @functools.wraps(fn)
+        def run(self, *a, **k):
+            with self.lock:
+                return fn(self, *a, **k)
+        return run
+    for name, fn in list(vars(cls).items()):
+        if inspect.isfunction(fn) and not name.startswith("_") and name != "start_ticker":
+            setattr(cls, name, locked(fn))
+    return cls
+
+
+@_atomic
 class SaksiSystem:
     def __init__(self, seed: int = 7, records_per_dept: int = 4, max_age_ms: int = 10_000,
                  data_dir: str | None = None, origin: str = "saksi.demo/log", depts: list | None = None,
-                 witnesses: list | None = None, log_key: KeyPair | None = None) -> None:
+                 witnesses: list | None = None, log_key: KeyPair | None = None,
+                 plots: int | None = None) -> None:
+        """plots: how many land records to create (for the village map), some with an older history."""
         self.lock = threading.RLock()
         self.dir = Path(data_dir) if data_dir else None
         if self.dir:
@@ -82,25 +104,32 @@ class SaksiSystem:
         self.notices: list[dict] = []        # messages to record owners (simulated SMS, never on the log)
         self.copies: dict = {}               # demo: the citizen's paper copy, kept before an attack
         self.secret_attack: dict | None = None
-        self.others: dict = {}               # other states' logs: origin -> their trust list
+        self.others: dict = {}               # other states' logs: origin -> their trust list, or a function
+        self.peer_alerts: list[dict] = []    # raised by federation.py
+        self._pattern_cache: tuple = (-1, {"links": [], "findings": []})
         self.frozen = False
         self._fed = 0
         self._refusing: set = set()
         self._trust_cache: tuple = (-1, {})
         if not self.log.size:
-            self._seed(config, seed, records_per_dept)
+            self._seed(config, seed, records_per_dept, plots)
         self._save_keys()
         self.publish()
 
     # ---- first start and saving ---------------------------------------
-    def _seed(self, config, seed: int, per_dept: int) -> None:
+    def _seed(self, config, seed: int, per_dept: int, plots: int | None) -> None:
         rng = random.Random(seed)
         for code, _, _, officer, second, *_ in config:
             self.registry.add_officer(officer, code)
             self.registry.add_officer(second, code)
         for code, _, _, _, _, prefix, gen in config:
-            for i in range(per_dept):
-                self.depts[code].issue(f"{prefix}{i + 1:03d}", gen(rng, i))
+            for i in range(plots if plots and gen is fake_712 else per_dept):
+                old = {"legacy_import": True, "claimed_ms": int(time.time() * 1000) - 3000 * 86_400_000}
+                self.depts[code].issue(f"{prefix}{i + 1:03d}", gen(rng, i), old if plots and gen is fake_712 else None)
+        if plots:
+            self._seed_history()
+        for d in self.depts.values():            # from now on, "old" records count as backdated
+            d.append_signed({"type": "import_closed", "dept": d.code, "issued_ms": int(time.time() * 1000)})
         if self.rti:
             today = dt.date.today()
             for n, (office, age, took) in enumerate([("Water Supply", 50, 20), ("Water Supply", 45, None),
@@ -109,6 +138,20 @@ class SaksiSystem:
                 self.rti.receive(f"APP-{n:03d}", office, f"Synthetic question {n}", got)
                 if took:
                     self.rti.reply(f"APP-{n:03d}", "Synthetic reply", got + dt.timedelta(days=took))
+
+    def _seed_history(self) -> None:
+        """Give three plots an older history, loaded as an import: these dates are claimed, not proven."""
+        now = int(time.time() * 1000)
+        for n, sales in ((2, [(1500, "Kavita More"), (400, "Rahul Pawar")]), (6, [(900, "Sunita Gaikwad")]),
+                         (9, [(2200, "Vikas Jadhav"), (1100, "Meera Patil"), (200, "Amol Kulkarni")])):
+            rid = f"712-PUNE-{n:03d}"
+            d = self.depts["REV-PUNE"]
+            if not d.latest(rid):
+                continue
+            for days, owner in sales:
+                d.correct(rid, dict(d.latest(rid)["fields"], owner=owner), "registered sale (old record)",
+                          prev_leaf=self._prev(d.code, rid), approvals={"deed_no": "OLD", "owner_otp": True},
+                          more={"legacy_import": True, "claimed_ms": now - days * 86_400_000})
 
     def _path(self, name: str) -> str:
         return str(self.dir / f"{name}.db") if self.dir else ":memory:"
@@ -143,7 +186,7 @@ class SaksiSystem:
 
     def _guard(self, dept, record_id: str) -> None:
         """Never build a new version on top of a tampered database row."""
-        bad = audit(dept, self.log, record_id)
+        bad = audit(dept, self.log, record_id, self._disowned(dept.code))
         if bad:
             raise PermissionError(f"the database copy does not match the log ({bad[0]['kind']}): repair it first")
 
@@ -168,9 +211,21 @@ class SaksiSystem:
             if ok:
                 self.latest_cp = cp
             self._feed_monitors()
-            self.audit_alerts = [a for d in self.depts.values() for a in audit(d, self.log)]
+            self.audit_alerts = [a for d in self.depts.values() for a in audit(d, self.log, disowned=self._disowned(d.code))]
+            for f in self.patterns()["findings"]:
+                self.audit_alerts.append({"kind": "FRAUD_PATTERN", "dept": f["dept"], "rule": f["rule"],
+                                          "detail": f"{f['text']}: {', '.join(f['records'])}"})
             self._save_keys()
             return cp
+
+    def _disowned(self, dept: str) -> set:
+        return set(self._lists()["disowned"].get(dept, []))
+
+    def patterns(self) -> dict:
+        with self.lock:
+            if self._pattern_cache[0] != self.log.size:
+                self._pattern_cache = (self.log.size, patterns.find(self.depts, self.log.entries()))
+            return self._pattern_cache[1]
 
     def _feed_monitors(self):
         if not self.latest_cp:
@@ -264,7 +319,7 @@ class SaksiSystem:
             cp = self.latest_cp
             idx = row["log_index"]
             if not cp or idx >= cp.size:
-                raise ValueError("not in a co-signed checkpoint yet: fewer than 2 witnesses are signing")
+                raise ValueError("not in a co-signed checkpoint yet: the log is frozen, or fewer than 2 witnesses sign")
             body = self.log.entry(idx)
             meta = {k: v for k, v in body.items() if k != "field_hashes"}   # phone recomputes these
             return {"v": 1, "printed_fields": row["fields"], "salts": row["salts"], "meta": meta,
@@ -278,17 +333,24 @@ class SaksiSystem:
     def trust(self) -> dict:
         """Everything a phone saves: the pinned keys, plus the officer-key and newer-version lists."""
         with self.lock:
-            if self._trust_cache[0] != self.log.size:
-                lists = {"officers": officer_keys(self.log.entries(), self.dept_pubs),
-                         "superseded": {f"{d}|{r}": {"version": x["latest"], "revoked": x["status"] == "revoked"}
-                                        for (d, r), x in self.log.map.state.items()
-                                        if x["latest"] > 1 or x["status"] == "revoked"},
-                         "list_size": self.log.size}
-                lists["lists_sig"] = self.log.key.sign(canonical(lists))
-                self._trust_cache = (self.log.size, lists)
             out = {"origin": self.log.origin, "log": self.log.key.public_b64, "witnesses": self.witness_pubs,
-                   "quorum": 2, **self._trust_cache[1]}
-            return dict(out, others=self.others) if self.others else out
+                   "quorum": 2, **self._lists()}
+        others = {o: (x() if callable(x) else x) for o, x in self.others.items()}
+        return dict(out, others=others) if others else out
+
+    def _lists(self) -> dict:
+        """Officer keys, newer versions and disowned entries: rebuilt from the log when it grows, and signed."""
+        if self._trust_cache[0] != self.log.size:
+            entries = self.log.entries()
+            keys = officer_keys(entries, self.dept_pubs)
+            lists = {"officers": keys, "disowned": disowned_entries(entries, keys),
+                     "superseded": {f"{d}|{r}": {"version": x["latest"], "revoked": x["status"] == "revoked"}
+                                    for (d, r), x in self.log.map.state.items()
+                                    if x["latest"] > 1 or x["status"] == "revoked"},
+                     "list_size": self.log.size}
+            lists["lists_sig"] = self.log.key.sign(canonical(lists))
+            self._trust_cache = (self.log.size, lists)
+        return self._trust_cache[1]
 
     def latest_version(self, dept: str, record_id: str) -> int:
         """From the LOG, not from the department database, which may have been edited."""
@@ -302,8 +364,126 @@ class SaksiSystem:
             return {"proof": self.log.map.prove(dept, record_id), "checkpoint": self.latest_cp.to_dict()}
 
     def history(self, dept: str, record_id: str) -> list[dict]:
-        return [e for e in self.log.entries()
-                if e["body"].get("dept") == dept and e["body"].get("record_id") == record_id]
+        with self.lock:
+            return [e for e in self.log.entries() if e["body"].get("dept") == dept
+                    and e["body"].get("record_id") == record_id and e["body"]["type"] != "access"]
+
+    # ---- views for citizens, auditors and the village map ----------------
+    def open_record(self, dept: str, record_id: str, officer: str, purpose: str) -> dict:
+        """An official opens a record. That is logged too, so the citizen can see who looked and why."""
+        with self.lock:
+            d = self.depts[dept]
+            rec, o = d.latest(record_id), self.registry.officers.get(officer)
+            if not rec:
+                raise KeyError(record_id)
+            if not o or o["dept"] != dept:
+                raise PermissionError(f"{officer} is not an officer of {dept}")
+            now = int(time.time() * 1000)
+            recent = [e for e in self.accesses(dept, record_id) if e["officer"] == officer and e["purpose"] == purpose
+                      and now - e["time_ms"] < 60_000]
+            if not recent:                       # clicking twice in a minute is one visit
+                self.log.append(self.registry.sign_entry(
+                    {"type": "access", "dept": dept, "record_id": record_id, "purpose": purpose, "issued_ms": now},
+                    officer))
+        if not recent:
+            self.publish()
+        return rec
+
+    def accesses(self, dept: str, record_id: str) -> list[dict]:
+        with self.lock:
+            return [{"officer": b["officer"], "purpose": b["purpose"], "time_ms": b["issued_ms"], "index": e["index"]}
+                    for e in self.log.entries() for b in [e["body"]]
+                    if b.get("type") == "access" and b["dept"] == dept and b["record_id"] == record_id]
+
+    def flags(self, dept: str, record_id: str) -> list[str]:
+        """Open alarms about one record."""
+        kinds = {a["kind"] for a in self.audit_alerts if a.get("record_id") == record_id and a.get("dept") == dept}
+        for f in self.patterns()["findings"]:
+            if f["dept"] == dept and record_id in f["records"] and f["rule"] != "many_blocked":
+                kinds.add("FRAUD_PATTERN")
+        for a in self.monitors[1].alerts:
+            e = a["evidence"].get("entry") or {}
+            # a BLOCKED attempt changed nothing: it must not count against the honest owner
+            if e.get("dept") == dept and e.get("record_id") == record_id and a["kind"] != "BLOCKED_CHANGE":
+                kinds.add(a["kind"])
+        return sorted(kinds)
+
+    def plots(self, dept: str = "REV-PUNE") -> list[dict]:
+        """Every land record the LOG knows, so a deleted one still shows up on the map."""
+        red = {"DB_TAMPERED", "RECORD_DELETED", "NOT_IN_LOG", "KEY_MISUSE", "BACKDATED", "BROKEN_VERSION_CHAIN",
+               "BAD_OFFICER_SIGNATURE"}
+        with self.lock:
+            d, out = self.depts[dept], []
+            for (code, rid), st in sorted(self.log.map.state.items()):
+                if code != dept:
+                    continue
+                row, flags = d.latest(rid), self.flags(dept, rid)
+                changed = next((a.get("fields") for a in self.audit_alerts if a["kind"] == "DB_TAMPERED"
+                                and a.get("record_id") == rid), None)
+                status = "red" if red & set(flags) else "revoked" if st["status"] == "revoked" else \
+                    "amber" if flags else "green"
+                out.append({"record_id": rid, "version": st["latest"], "status": status, "flags": flags,
+                            "changed": changed, "fields": row["fields"] if row else None})
+            return out
+
+    def timeline(self, dept: str, record_id: str) -> list[dict]:
+        """Every version with the date it took effect, each checked against the log."""
+        with self.lock:
+            bad = {a["version"] for a in audit(self.depts[dept], self.log, record_id, self._disowned(dept))}
+            out = []
+            for row in self.depts[dept].all_rows():
+                if row["record_id"] != record_id:
+                    continue
+                b = self.log.entry(row["log_index"])
+                old = bool(b.get("legacy_import"))
+                out.append({"version": row["version"], "kind": row["kind"], "fields": row["fields"],
+                            "from_ms": b["claimed_ms"] if old else b["issued_ms"], "imported": old,
+                            "logged_ms": b["issued_ms"], "index": row["log_index"], "officer": b["officer"],
+                            "second_officer": b.get("second_officer"), "reason": b["reason"],
+                            "risk": (b.get("change_check") or {}).get("risk"), "matches_log": row["version"] not in bad})
+            if not out:
+                raise KeyError(record_id)
+            return out
+
+    def share(self, dept: str, record_id: str, show: list[str]) -> dict:
+        """A bundle that shows only some fields. The others are replaced by their hashes."""
+        b = self.bundle(dept, record_id)
+        unknown = set(show) - set(b["printed_fields"])
+        if unknown or not set(show) - {"synthetic"}:
+            raise ValueError("choose at least one of this record's fields")
+        hashes = self.log.entry(b["index"])["field_hashes"]
+        keep = set(show) | ({"synthetic"} & set(b["printed_fields"]))
+        return dict(b, printed_fields={k: v for k, v in b["printed_fields"].items() if k in keep},
+                    salts={k: v for k, v in b["salts"].items() if k in keep},
+                    hidden={k: h for k, h in hashes.items() if k not in keep})
+
+    # ---- stolen key drill -------------------------------------------------
+    def key_report(self, officer: str) -> dict:
+        """Every record this officer's keys ever signed, sorted into genuine and forged."""
+        with self.lock:
+            o = self.registry.officers[officer]
+            ledger, gone = self.depts[o["dept"]].ledger(), self._disowned(o["dept"])
+            out = {"officer": officer, "dept": o["dept"], "genuine": [], "forged": [], "disowned": []}
+            for e in self.log.entries():
+                b = e["body"]
+                if b.get("type") == "record" and officer in (b.get("officer"), b.get("second_officer")):
+                    group = "genuine" if e["index"] in ledger else "disowned" if e["index"] in gone else "forged"
+                    out[group].append({"index": e["index"], "record_id": b["record_id"], "version": b["version"]})
+            return out
+
+    def contain(self, officer: str) -> dict:
+        """After a theft: replace the key, and publicly disown what the thief signed. Real papers stay valid."""
+        with self.lock:
+            rep = self.key_report(officer)
+            new = self.registry.rotate(officer)
+            forged = [x["index"] for x in rep["forged"]]
+            if forged:
+                partner = next(n for n, o in self.registry.officers.items() if o["dept"] == rep["dept"] and n != officer)
+                self.log.append(self.registry.sign_entry(
+                    {"type": "disown", "dept": rep["dept"], "entries": forged, "reason": f"key of {officer} was stolen",
+                     "issued_ms": int(time.time() * 1000)}, officer, partner))
+        self.publish()
+        return {"disowned": forged, "still_valid": len(rep["genuine"]), **new}
 
     def share_checkpoint(self, d: dict) -> dict:
         """A phone reports a checkpoint it saw in a QR. A different history means a split view."""
@@ -359,12 +539,15 @@ class SaksiSystem:
         out = list(self.audit_alerts)
         for m in self.monitors:
             out += m.alerts
-        out += self.refusals
+        out += self.refusals + self.peer_alerts
         return out
 
     # ---- ATTACK LAB (demo only) -----------------------------------------
     def attack_insider_edit(self, dept="REV-PUNE", record_id="712-PUNE-001", field="owner",
                             value="Corrupt Buyer") -> list[dict]:
+        rec = self.depts[dept].latest(record_id)
+        if not rec or field not in rec["fields"]:
+            raise KeyError(record_id)
         self._keep_copy(dept, record_id)
         self.depts[dept].insider_edit(record_id, field, value)
         self.publish()
@@ -398,6 +581,8 @@ class SaksiSystem:
                 body["officer"] = "forger"
             forged.append(body)
         cp = forged.checkpoint()
+        if any(not hasattr(w.key, "sign") for w in self.witnesses):
+            raise ValueError("separate witness processes cannot be made to collude from here")
         for w in self.witnesses[:2]:                  # colluding witnesses sign directly
             cp.witness_sigs[w.name] = w.key.sign(cp.message())
         real = self.monitors[1].last
@@ -409,9 +594,12 @@ class SaksiSystem:
 
     def _keep_copy(self, dept: str, record_id: str) -> None:
         if not audit(self.depts[dept], self.log, record_id):
-            self.copies[(dept, record_id)] = self.bundle(dept, record_id)
+            last = self.depts[dept].latest(record_id)["version"]
+            self.copies[(dept, record_id)] = [self.bundle(dept, record_id, v) for v in range(1, last + 1)]
 
     def attack_delete(self, dept="RTI-PMC", record_id="RTI-PMC-001") -> list[dict]:
+        if not self.depts[dept].latest(record_id):
+            raise KeyError(record_id)
         self._keep_copy(dept, record_id)
         self.depts[dept].insider_delete(record_id)
         self.publish()
@@ -438,6 +626,19 @@ class SaksiSystem:
             self.log.append(self.registry.sign_entry(body, officer))
         self.publish()
         return [a for a in self.audit_alerts if a["kind"] == "KEY_MISUSE"]
+
+    def attack_scam(self, buyer: str = "Corrupt Buyer", count: int = 4) -> list[dict]:
+        """A Pune-style scam: two real officers sign several "typo fixes" that all move land to one buyer."""
+        with self.lock:
+            picks = [p["record_id"] for p in self.plots() if p["status"] == "green" and p["fields"]
+                     and p["fields"].get("owner") != buyer][-count:]
+            if len(picks) < patterns.LIMIT:
+                raise ValueError("not enough untouched plots left: restart with --reset")
+            for rid in picks:
+                f = self.depts["REV-PUNE"].latest(rid)["fields"]
+                self.correct("REV-PUNE", rid, dict(f, owner=buyer), "clerical typo fix u/s 155",
+                             {"deed_no": "FAKE", "owner_otp": True, "second_officer": "tehsildar_02"})
+        return [a for a in self.audit_alerts if a["kind"] == "FRAUD_PATTERN"]
 
     def attack_blind(self) -> dict:
         """"Break SaKSI": a random attack nobody is told about, until reveal_blind()."""
@@ -468,7 +669,7 @@ class SaksiSystem:
 
     def undo_attacks(self) -> list[dict]:
         """Repair every attacked row from the citizen's paper copy."""
-        out = [self.repair(b) for b in self.copies.values()]
+        out = [self.repair(b) for versions in self.copies.values() for b in versions]
         self.copies.clear()
         return out
 

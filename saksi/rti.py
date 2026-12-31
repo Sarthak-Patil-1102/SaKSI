@@ -20,6 +20,7 @@ def _day(s) -> dt.date:
 class RtiDesk:
     def __init__(self, dept, log) -> None:
         self.dept, self.log = dept, log
+        dept.db.execute("CREATE TABLE IF NOT EXISTS rti_questions (app_id TEXT PRIMARY KEY, question TEXT, salt TEXT)")
 
     def _entries(self, kind: str) -> dict:
         return {e["body"]["app_id"]: dict(e["body"], index=e["index"]) for e in self.log.entries()
@@ -28,11 +29,37 @@ class RtiDesk:
     def receive(self, app_id: str, office: str, question: str, received_on: str | dt.date) -> int:
         if app_id in self._entries("rti_application"):
             raise ValueError(f"{app_id} already exists")
-        day = _day(received_on)
+        day, salt = _day(received_on), secrets.token_hex(16)
+        self.dept.db.execute("INSERT OR REPLACE INTO rti_questions VALUES (?,?,?)", (app_id, question, salt))
+        self.dept.db.commit()
         return self.dept.append_signed({
             "type": "rti_application", "dept": self.dept.code, "app_id": app_id, "office": office,
-            "question_hash": field_hash("question", question, secrets.token_hex(16)),
+            "question_hash": field_hash("question", question, salt),
             "received_on": day.isoformat(), "due_on": (day + dt.timedelta(days=REPLY_DAYS)).isoformat()})
+
+    def next_id(self) -> str:
+        used = [int(a[4:]) for a in self._entries("rti_application") if a.startswith("APP-") and a[4:].isdigit()]
+        return f"APP-{max(used, default=0) + 1:03d}"
+
+    def receipt(self, app_id: str, checkpoint) -> dict:
+        """What the applicant takes home: proof that the office received this exact question on this date."""
+        app = self._entries("rti_application").get(app_id)
+        row = self.dept.db.execute("SELECT question, salt FROM rti_questions WHERE app_id=?", (app_id,)).fetchone()
+        if not app or not row:
+            raise KeyError(app_id)
+        idx = app.pop("index")
+        if not checkpoint or idx >= checkpoint.size:
+            raise ValueError("not in a co-signed checkpoint yet")
+        cp = checkpoint.to_dict()
+        cp["witness_sigs"] = {n: cp["witness_sigs"][n] for n in sorted(cp["witness_sigs"])[:2]}
+        return {"entry": app, "index": idx, "question": row[0], "salt": row[1],
+                "proof": self.log.inclusion_proof(idx, checkpoint.size), "checkpoint": cp}
+
+    def status(self, app_id: str) -> dict:
+        app, ans = self._entries("rti_application").get(app_id), self._entries("rti_answer").get(app_id)
+        if not app:
+            raise KeyError(app_id)
+        return {"app_id": app_id, "due_on": app["due_on"], "replied_on": ans["replied_on"] if ans else None}
 
     def reply(self, app_id: str, text: str, replied_on: str | dt.date) -> int:
         app = self._entries("rti_application").get(app_id)

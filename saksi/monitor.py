@@ -35,7 +35,8 @@ class Monitor:
         self._keys, self._keys_at = {}, -1
         self.map = RecordMap()
         self._raised: set = set()
-        self.chain: dict = {}                # (dept, record) -> (latest version, its leaf hash)
+        self.chain: dict = {}                # (dept, record) -> [(log index, version, leaf hash), ...]
+        self.import_closed: set = set()      # departments that finished loading their old records
 
     def _alert(self, kind: str, detail: str, evidence: dict | None = None, once: str | None = None) -> dict:
         """`once` = alarm about one specific entry: always kept, but never repeated for the same entry."""
@@ -111,15 +112,31 @@ class Monitor:
                 if not ok:
                     out.append(alarm("BAD_OFFICER_SIGNATURE", f"{name}: {why}"))
             rid = (body["dept"], body["record_id"])
-            expected = self.chain.get(rid, (0, None))
+            expected = self.chain[rid][-1][1:] if self.chain.get(rid) else (0, None)
             if body["version"] != expected[0] + 1 or body.get("prev_leaf") != expected[1]:
                 out.append(alarm("BROKEN_VERSION_CHAIN", f"{name}: does not follow version {expected[0]} in the log"))
             else:
-                self.chain[rid] = (body["version"], merkle.leaf_hash(canonical(body)).hex())
+                self.chain.setdefault(rid, []).append((index, body["version"], merkle.leaf_hash(canonical(body)).hex()))
             claimed = body.get("claimed_ms")
-            if claimed is not None and not body.get("legacy_import") and body["issued_ms"] - claimed > DAY_MS:
+            importing = body.get("legacy_import") and body["dept"] not in self.import_closed
+            if claimed is not None and not importing and body["issued_ms"] - claimed > DAY_MS:
                 days = (body["issued_ms"] - claimed) // DAY_MS
                 out.append(alarm("BACKDATED", f"{name}: claims to be {days} days older than its place in the log"))
+        elif self.dept_pubs is not None and body.get("type") != "peer_checkpoint":
+            ok, why = check_entry_signatures(body, index, self._officer_keys())
+            if not ok:
+                out.append(alarm("BAD_OFFICER_SIGNATURE", f"{body.get('type')} entry #{index}: {why}"))
+        if body.get("type") == "import_closed":
+            self.import_closed.add(body["dept"])
+        elif body.get("type") == "disown" and self.dept_pubs is not None and not body.get("second_officer"):
+            out.append(alarm("BAD_OFFICER_SIGNATURE", f"disown entry #{index} needs two officers: ignored"))
+        elif body.get("type") == "disown" and (self.dept_pubs is None or check_entry_signatures(
+                body, index, self._officer_keys())[0]):
+            for rid, past in self.chain.items():
+                if rid[0] == body["dept"]:
+                    self.chain[rid] = [x for x in past if x[0] not in body["entries"]]
+            out.append(alarm("ENTRIES_DISOWNED", f"{body['dept']} declared {len(body['entries'])} log entries forged: "
+                                                 f"{', '.join('#%d' % i for i in body['entries'][:8])}"))
         elif body.get("type") == "blocked_change":
             out.append(alarm("BLOCKED_CHANGE", f"{body['record_id']}: {body['explanation']}"))
         return out

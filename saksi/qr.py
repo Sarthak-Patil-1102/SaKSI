@@ -46,13 +46,15 @@ def pack(bundle: dict) -> str:
     cp, meta = bundle["checkpoint"], dict(bundle["meta"])
     names = sorted(cp["witness_sigs"])[:2]
     prev, sigs = meta.pop("prev_leaf", None), [k for k in ("officer_sig", "second_sig") if k in meta]
+    hidden = bundle.get("hidden") or {}
     blob = b"".join(bytes.fromhex(bundle["salts"][k]) for k in sorted(bundle["printed_fields"]))
+    blob += b"".join(bytes.fromhex(hidden[k]) for k in sorted(hidden))
     blob += bytes.fromhex(cp["root"]) + unb64(cp["log_sig"])
     blob += b"".join(unb64(cp["witness_sigs"][n]) for n in names)
     blob += b"".join(unb64(meta.pop(k)) for k in sigs)
     blob += bytes.fromhex(cp.get("map_root", "")) + bytes.fromhex(prev or "")
     blob += b"".join(bytes.fromhex(h) for h in bundle["proof"])
-    head = canonical({"f": bundle["printed_fields"], "m": meta, "i": bundle["index"], "o": cp["origin"],
+    head = canonical({**({"h": sorted(hidden)} if hidden else {}), "f": bundle["printed_fields"], "m": meta, "i": bundle["index"], "o": cp["origin"],
                       "n": cp["size"], "t": cp["timestamp_ms"], "w": names, "g": sigs,
                       "x": [bool(cp.get("map_root")), bool(prev)]})
     z = zlib.compress(head, 9)
@@ -74,6 +76,7 @@ def unpack(text: str) -> dict:
             raise ValueError("QR data is incomplete")
         return b
     salts = {k: take(16).hex() for k in sorted(h["f"])}
+    hidden = {k: take(32).hex() for k in h.get("h", [])}
     root, log_sig = take(32).hex(), b64(take(64))
     wit = {w: b64(take(64)) for w in h["w"]}
     meta = dict(h["m"])
@@ -84,7 +87,7 @@ def unpack(text: str) -> dict:
     rest = r.read()
     if len(rest) % 32:
         raise ValueError("QR data is incomplete")
-    return {"v": 1, "printed_fields": h["f"], "salts": salts, "meta": meta, "index": h["i"],
+    return {"v": 1, "printed_fields": h["f"], "salts": salts, **({"hidden": hidden} if hidden else {}), "meta": meta, "index": h["i"],
             "proof": [rest[i:i + 32].hex() for i in range(0, len(rest), 32)],
             "checkpoint": {"origin": h["o"], "size": h["n"], "root": root, "timestamp_ms": h["t"],
                            "log_sig": log_sig, "witness_sigs": wit, "map_root": map_root}}

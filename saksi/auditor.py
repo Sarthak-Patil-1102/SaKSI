@@ -9,7 +9,7 @@ from __future__ import annotations
 from .records import field_hash, changed_fields
 
 
-def audit(dept, log, record_id: str | None = None) -> list[dict]:
+def audit(dept, log, record_id: str | None = None, disowned: set = frozenset()) -> list[dict]:
     """Compare every version in the department DB with the log, in both directions.
 
     The log position comes from the LOG, never from the DB row, because an insider could edit that too.
@@ -47,6 +47,8 @@ def audit(dept, log, record_id: str | None = None) -> list[dict]:
             })
     for idx, b in ours:
         key, name = (b["record_id"], b["version"]), f"{b['record_id']} v{b['version']}"
+        if idx in disowned:
+            continue                             # already dealt with, in public, after a key was stolen
         if idx not in ledger:
             alerts.append({"kind": "KEY_MISUSE", "dept": dept.code, "record_id": key[0], "version": key[1],
                            "log_index": idx, "detail": f"log entry #{idx} ({name}) is signed with a {dept.code} key "

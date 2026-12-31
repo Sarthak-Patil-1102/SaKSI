@@ -101,7 +101,8 @@ class Department:
         return self.latest(record_id)
 
     def correct(self, record_id: str, new_fields: dict, reason: str, kind: str = "correct",
-                prev_leaf: str | None = None, approvals: dict | None = None) -> dict:
+                prev_leaf: str | None = None, approvals: dict | None = None,
+                more: dict | None = None) -> dict:
         """File a correction as a NEW linked version (v2, v3...). Never overwrites."""
         old = self.latest(record_id)
         if old is None:
@@ -110,7 +111,7 @@ class Department:
             self.guard(record_id)
         if old["kind"] == "revoke":
             raise PermissionError(f"{record_id} is revoked and cannot be changed")
-        extra, second = {}, (approvals or {}).get("second_officer")
+        extra, second = dict(more or {}), (approvals or {}).get("second_officer")
         if self.checker and kind != "revoke":
             result = self.checker(old["fields"], new_fields, reason, approvals or {})
             extra["change_check"] = result

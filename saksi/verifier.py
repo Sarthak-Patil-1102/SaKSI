@@ -14,7 +14,7 @@ import time
 from . import merkle
 from .canon import canonical
 from .log import Checkpoint, check_checkpoint_sigs
-from .records import field_hashes
+from .records import field_hash, field_hashes
 from .registry import check_entry_signatures
 
 CACHE_DAYS = 7
@@ -29,7 +29,10 @@ def verify(printed_fields: dict, bundle: dict, trust: dict, latest_version: int 
         fh = field_hashes(printed_fields, bundle["salts"])
     except KeyError as e:
         return {"status": "red", "reason": f"printed field {e} has no salt: paper does not match record"}
-    body = dict(bundle["meta"], field_hashes=fh)
+    hidden = bundle.get("hidden") or {}             # fields the holder chose not to share: only their hashes
+    if set(hidden) & set(fh):
+        return {"status": "red", "reason": "a field is both shown and hidden"}
+    body = dict(bundle["meta"], field_hashes={**fh, **hidden})
     leaf = merkle.leaf_hash(canonical(body))
     cp = Checkpoint.from_dict(bundle["checkpoint"])
     if trust.get("origin") and cp.origin != trust["origin"]:       # a record from another state's log
@@ -48,11 +51,15 @@ def verify(printed_fields: dict, bundle: dict, trust: dict, latest_version: int 
         ok, signer = check_entry_signatures(body, bundle["index"], trust["officers"])
         if not ok:
             return {"status": "red", "reason": f"Officer signature not accepted: {signer}"}
+    if bundle["index"] in (trust.get("disowned") or {}).get(body.get("dept"), []):
+        return {"status": "red", "reason": "The department declared this entry forged: it was signed with a stolen key"}
     meta = bundle["meta"]
     base = {"dept": meta["dept"], "record_id": meta["record_id"], "version": meta["version"],
             "checkpoint_size": cp.size, "checkpoint_time_ms": cp.timestamp_ms, "signers": why}
     if trust.get("officers") is not None:
         base["officers"] = signer
+    if hidden:
+        base["hidden"] = sorted(hidden)
     if meta.get("kind") == "revoke":
         return dict(base, status="amber", reason="This record has been REVOKED. Do not accept it.")
     known = (trust.get("superseded") or {}).get(f"{meta['dept']}|{meta['record_id']}")
@@ -70,3 +77,21 @@ def verify(printed_fields: dict, bundle: dict, trust: dict, latest_version: int 
     note = "" if latest_version is not None else " " + OFFLINE_NOTE
     return dict(base, status="green",
                 reason=f"Logged by {meta['dept']} (v{meta['version']}) and unchanged since.{note}")
+
+
+def verify_receipt(r: dict, trust: dict) -> dict:
+    """Check an RTI receipt: this office received exactly this question on this date."""
+    e, cp = r["entry"], Checkpoint.from_dict(r["checkpoint"])
+    if e.get("type") != "rti_application" or field_hash("question", r["question"], r["salt"]) != e["question_hash"]:
+        return {"status": "red", "reason": "The question does not match the receipt"}
+    if cp.origin != trust.get("origin") or not merkle.verify_inclusion(
+            r["index"], cp.size, merkle.leaf_hash(canonical(e)), [bytes.fromhex(h) for h in r["proof"]],
+            bytes.fromhex(cp.root)):
+        return {"status": "red", "reason": "This receipt is not in the log"}
+    ok, why = check_checkpoint_sigs(cp, trust["log"], trust["witnesses"], trust.get("quorum", 2))
+    if ok:
+        ok, why = check_entry_signatures(e, r["index"], trust["officers"])
+    if not ok:
+        return {"status": "red", "reason": why}
+    return {"status": "green", "app_id": e["app_id"], "office": e["office"], "received_on": e["received_on"],
+            "due_on": e["due_on"], "reason": f"{e['office']} received this application on {e['received_on']}"}
