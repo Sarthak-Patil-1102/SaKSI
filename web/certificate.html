@@ -1,21 +1,29 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SaKSI certificate (SYNTHETIC)</title>
+<link rel="icon" href="icon.svg"><title>SaKSI certificate (SYNTHETIC)</title>
 <style>body{font-family:Georgia,serif;max-width:720px;margin:24px auto;padding:24px;border:2px solid #333}
 h2{margin:0}.syn{color:#b00;font-weight:bold}table{width:100%;margin:14px 0;border-collapse:collapse}td{border:1px solid #999;padding:6px}
-textarea{width:100%;height:140px;font-size:10px}</style></head><body>
+textarea{width:100%;height:140px;font-size:10px}#qr{display:block;width:95mm;max-width:100%;margin:8px auto}
+@media print{.screen{display:none}body{margin:0;border:0}}</style></head><body>
 <h2 id="title">Record</h2><p class="syn">SYNTHETIC DEMO RECORD — NOT A REAL GOVERNMENT DOCUMENT</p>
 <table id="f"></table>
-<p><b>SaKSI proof</b> (will be printed as a QR code; for now copy this into the verifier):</p>
-<textarea id="b" readonly></textarea>
-<p><a id="v" href="#">Open phone verifier with this record →</a></p>
-<script>
-const q=new URLSearchParams(location.search);
-fetch(`/api/bundle/${q.get('dept')}/${q.get('id')}`).then(r=>r.json()).then(b=>{
- document.getElementById('title').textContent=`${b.meta.record_type} · ${b.meta.record_id} · v${b.meta.version}`;
- document.getElementById('f').innerHTML=Object.entries(b.printed_fields).map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join('');
- const qr={...b}; delete qr.printed_fields;            // the QR never carries the readable fields
- document.getElementById('b').value=JSON.stringify(qr);
+<p><b>SaKSI proof</b> · scan with SaKSI Verify, then compare the details on the phone with this paper.</p>
+<img id="qr" alt="QR code with the record's details, proof and signed checkpoint">
+<div class="screen">
+<button onclick="print()">Print</button> <button id="forge">Demo: print a forged copy with this real QR</button>
+<details><summary>Proof as text (without the printed fields)</summary><textarea id="b" readonly></textarea></details>
+<p><a id="v" href="verify.html">Open phone verifier with this record →</a></p></div>
+<script type="module">
+import { label } from "./i18n.js";
+const q=new URLSearchParams(location.search), $=id=>document.getElementById(id);
+const path=`${encodeURIComponent(q.get('dept'))}/${encodeURIComponent(q.get('id'))}`;
+function draw(f){$('f').replaceChildren(...Object.entries(f).filter(([k])=>k!=="synthetic").map(([k,v])=>{const r=document.createElement('tr');
+ for(const x of [label(k),v]){const d=document.createElement('td');d.textContent=x;r.append(d);}return r;}));}
+fetch(`/api/bundle/${path}`).then(async r=>{const b=await r.json(); if(!r.ok) throw new Error(b.detail);
+ $('title').textContent=`${b.meta.record_type} · ${b.meta.record_id} · v${b.meta.version}`+(b.meta.kind==='revoke'?' · REVOKED':'');
+ draw(b.printed_fields);
+ $('qr').src=`/api/qr/record/${path}.svg`;          // the QR carries fields + salts + proof + checkpoint
+ const text={...b}; delete text.printed_fields; $('b').value=JSON.stringify(text);
  localStorage.setItem('saksi_last_fields',JSON.stringify(b.printed_fields));
- document.getElementById('v').href='/verify.html';
-});
+ $('forge').onclick=()=>{const k=['owner','student','applicant','holder','awarded_to'].find(x=>x in b.printed_fields); draw({...b.printed_fields,[k]:'Corrupt Buyer'});};
+}).catch(e=>{$('title').textContent='Cannot print this record: '+e.message;});
 </script></body></html>

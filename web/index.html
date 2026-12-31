@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SaKSI · Team Aerox</title>
+<link rel="icon" href="icon.svg"><title>SaKSI · Team Aerox</title>
 <style>
 :root{--bg:#0e1116;--card:#151a22;--line:#262d38;--txt:#e6e9ee;--mut:#8b95a5;--ok:#3ecf8e;--bad:#ff5d5d;--amb:#f5b942;--acc:#5b8cff}
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--txt)}
@@ -15,7 +15,7 @@ button.red{background:#b83232}.alert{border-left:3px solid var(--bad);padding:6p
 .w{display:inline-block;margin-right:10px}a{color:#9fb6ff}
 </style></head><body>
 <header><b>SaKSI साक्षी</b><span class="mut">tamper-evident government records · Team Aerox</span>
-<span class="pill" id="cp"></span><span class="pill" id="health"></span></header>
+<span class="pill" id="cp"></span><span class="pill" id="health"></span><a href="/console.html">Console</a><a href="/verify.html">Verifier</a></header>
 <main>
 <section>
  <div class="card"><h3>Departments (their own databases)</h3><div id="depts"></div></div>
@@ -27,6 +27,10 @@ button.red{background:#b83232}.alert{border-left:3px solid var(--bad);padding:6p
  <div class="card" style="margin-top:14px"><h3>Alerts (auditor · monitors · witnesses)</h3><div id="alerts"></div></div>
  <div class="card" style="margin-top:14px"><h3>Attack lab</h3>
   <button class="red" onclick="atk('insider_edit')">Insider edits 7/12 owner in DB</button>
+  <button class="red" onclick="atk('delete')">Insider deletes an RTI reply</button>
+  <button class="red" onclick="atk('backdate')">Officer backdates a record</button>
+  <button class="red" onclick="atk('stolen_key')">Thief uses an officer's key</button>
+  <button onclick="fetch('/api/repair',{method:'POST'}).then(load)">Repair rows from the citizen's copy</button><br>
   <button class="red" onclick="atk('rewrite_history')">Log operator rewrites history</button>
   <button class="red" onclick="atk('split_view')">Split view (2 witnesses collude)</button>
   <button class="red" onclick="atk('freeze',{on:true})">Freeze the log</button>
@@ -36,20 +40,23 @@ button.red{background:#b83232}.alert{border-left:3px solid var(--bad);padding:6p
 </section></main>
 <script>
 const $=id=>document.getElementById(id);
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+// The same alarm seen by several monitors or witnesses is one line that names them all.
+const group=as=>{const m=new Map();for(const a of as){const k=a.kind+'|'+a.detail,w=a.monitor||a.witness||a.dept||'';if(m.has(k))m.get(k).by.add(w);else m.set(k,{...a,by:new Set([w])});}return [...m.values()].reverse();};
 async function load(){
  const s=await (await fetch('/api/state')).json();
- const cp=s.checkpoint; $('cp').textContent=cp?`checkpoint · size ${cp.size} · ${Object.keys(cp.witness_sigs).length} witness sigs`:'no checkpoint';
- $('health').innerHTML=s.alerts.length?'<span class="bad">⚠ '+s.alerts.length+' alerts</span>':'<span class="ok">● all checks passing</span>';
+ const cp=s.checkpoint, al=group(s.alerts); $('cp').textContent=cp?`checkpoint · size ${cp.size} · ${Object.keys(cp.witness_sigs).length} witness sigs`:'no checkpoint';
+ $('health').innerHTML=al.length?'<span class="bad">⚠ '+al.length+' alerts</span>':'<span class="ok">● all checks passing</span>';
  $('depts').innerHTML=Object.entries(s.departments).map(([c,d])=>`<b>${d.name}</b><table>`+d.records.map(r=>{
-   const f=r.fields;const who=f.owner||f.student||f.applicant;
-   return `<tr><td>${r.record_id}</td><td>v${r.version}</td><td>${who}</td><td><a href="/certificate.html?dept=${c}&id=${r.record_id}" target="_blank">print</a></td></tr>`}).join('')+'</table>').join('<br>');
- $('log').innerHTML=s.entries.reverse().map(e=>`<tr><td>${e.index}</td><td>${e.body.dept||''}</td><td>${e.body.record_id||''}</td><td>${e.body.version||''}</td><td>${e.body.kind||''}${e.body.change_check?` <span class="${e.body.change_check.risk=='HIGH'?'bad':e.body.change_check.risk=='MEDIUM'?'amb':'ok'}">${e.body.change_check.risk}</span>`:''}</td><td><code>${e.leaf_hash.slice(0,16)}…</code></td></tr>`).join('');
+   const f=r.fields;const who=esc(f.owner||f.student||f.applicant||f.holder||f.awarded_to);const id=esc(r.record_id);
+   return `<tr><td>${id}</td><td>v${r.version}${r.kind=="revoke"?' <span class="bad">revoked</span>':""}</td><td>${who}</td><td><a href="/certificate.html?dept=${c}&id=${encodeURIComponent(r.record_id)}" target="_blank">print</a></td></tr>`}).join('')+'</table>').join('<br>');
+ $('log').innerHTML=s.entries.reverse().map(e=>`<tr><td>${e.index}</td><td>${esc(e.body.dept)}</td><td>${esc(e.body.record_id||e.body.officer||e.body.app_id||e.body.tender_id)}</td><td>${esc(e.body.version)}</td><td>${esc(e.body.kind||e.body.type)}${e.body.change_check?` <span class="${e.body.change_check.risk=='HIGH'?'bad':e.body.change_check.risk=='MEDIUM'?'amb':'ok'}">${e.body.change_check.risk}</span>`:''}</td><td><code>${e.leaf_hash.slice(0,16)}…</code></td></tr>`).join('');
  $('wit').innerHTML=s.witnesses.map(w=>`<span class="w">${w.online?'🟢':'⚫'} ${w.name} (signed up to ${w.last_size}) <button onclick="atk('witness',{name:'${w.name}',online:${!w.online}})">${w.online?'take offline':'bring online'}</button></span>`).join('<br>');
- $('alerts').innerHTML=s.alerts.length?s.alerts.slice().reverse().map(a=>`<div class="alert"><b>${a.kind}</b> ${a.monitor||a.witness||a.dept||''}<br>${a.detail}</div>`).join(''):'<span class="ok">No alerts. History intact.</span>';
+ $('alerts').innerHTML=al.length?al.map(a=>`<div class="alert"><b>${esc(a.kind)}</b> ${esc([...a.by].join(', '))}<br>${esc(a.detail)}</div>`).join(''):'<span class="ok">No alerts. History intact.</span>';
 }
 async function atk(k,b){await fetch('/api/attack/'+k,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});load();}
 async function swap(){
- const s=await (await fetch('/api/state')).json(); const r=s.departments['REV-PUNE'].records[0];
+ const s=await (await fetch('/api/state')).json(); const r=s.departments['REV-PUNE'].records[1];
  const res=await fetch('/api/correct',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dept:'REV-PUNE',record_id:r.record_id,fields:{...r.fields,owner:'Corrupt Buyer'},reason:'clerical typo fix u/s 155'})});
  alert(res.ok?'Accepted':'BLOCKED by Change Check: '+(await res.json()).detail); load();}
 load(); setInterval(load,2000);

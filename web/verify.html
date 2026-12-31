@@ -1,40 +1,177 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="manifest" href="manifest.json"><title>SaKSI Verify</title>
+<link rel="manifest" href="manifest.json"><title>SaKSI Verify</title><link rel="icon" href="icon.svg">
 <style>body{font-family:system-ui,sans-serif;max-width:480px;margin:0 auto;padding:16px;background:#0e1116;color:#e6e9ee}
-textarea{width:100%;height:90px;background:#151a22;color:#e6e9ee;border:1px solid #333;border-radius:8px;font-size:11px}
-button{width:100%;padding:12px;font-size:16px;border:0;border-radius:10px;background:#5b8cff;color:#fff;margin:8px 0}
-#res{padding:16px;border-radius:12px;margin-top:10px;font-size:16px}.green{background:#123d2a}.red{background:#4a1616}.amber{background:#4a3a12}
-small{color:#8b95a5}</style></head><body>
-<h2>SaKSI साक्षी · Verify a record</h2>
+textarea,input[type=text]{width:100%;box-sizing:border-box;background:#151a22;color:#e6e9ee;border:1px solid #333;border-radius:8px;padding:8px;margin:4px 0}
+textarea{height:90px;font-size:11px}
+button,.btn{display:block;width:100%;box-sizing:border-box;text-align:center;padding:12px;font-size:16px;border:0;border-radius:10px;background:#3f6fe0;color:#fff;margin:8px 0;cursor:pointer}
+.plain{background:#262d38}.yes{background:#1d7a4f}.no{background:#a83232}
+.box{padding:16px;border-radius:12px;margin-top:10px;font-size:16px}.green{background:#123d2a}.red{background:#5a1a1a}.amber{background:#4a3a12}.info{background:#1a2333}
+.big{font-size:20px;font-weight:bold}small{color:#a3adbc}video{width:100%;border-radius:12px}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px}select{background:#151a22;color:#e6e9ee;border:1px solid #333;border-radius:8px;padding:6px}
+table{width:100%;border-collapse:collapse;margin:8px 0;font-size:18px}td{padding:7px 4px;border-bottom:1px solid #ffffff22;overflow-wrap:anywhere}td:first-child{color:#b9c2cf;font-size:14px;width:38%}
+[hidden]{display:none!important}details{margin:12px 0}</style></head><body>
+<header><b>SaKSI साक्षी</b><select id="lang" aria-label="Language"><option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option></select></header>
+<h2 data-t="title"></h2>
 <small id="mode"></small>
-<p>1. Printed details on the paper (fields, as JSON):</p><textarea id="fields"></textarea>
-<p>2. SaKSI proof (from the QR):</p><textarea id="bundle"></textarea>
-<button onclick="go()">Check</button>
-<div id="res"></div>
-<p><small>What offline checking proves: this paper matches the log at the checkpoint time shown, co-signed by
-independent witnesses. What it can't prove: whether a newer version was issued after that. Go online to check.</small></p>
+<div id="keys" class="box amber" hidden></div>
+<video id="cam" playsinline muted hidden></video>
+<button id="scan" data-t="scan"></button>
+<label class="btn plain"><span data-t="photo"></span><input id="photo" type="file" accept="image/*" hidden></label>
+<div id="res" aria-live="polite"></div>
+<details id="manual"><summary data-t="manual"></summary>
+<p data-t="fields"></p><textarea id="fields"></textarea>
+<p data-t="proof"></p><textarea id="bundle"></textarea>
+<button id="go" data-t="check"></button></details>
+<details id="find"><summary data-t="lookup"></summary>
+<label><span data-t="dept"></span><input type="text" id="dept" value="REV-PUNE"></label><label><span data-t="rid"></span><input type="text" id="rid"></label>
+<button id="look" data-t="search"></button><div id="found"></div></details>
+<p><small data-t="limits"></small></p>
+<script src="vendor/jsQR.js"></script>
 <script type="module">
-import { verify } from './verify.js';
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
-async function trust(){
-  try{const t=await (await fetch('/api/trust')).json(); localStorage.setItem('saksi_trust',JSON.stringify(t)); return t;}
-  catch{const t=localStorage.getItem('saksi_trust'); if(!t) throw new Error('Open once online to install the trusted keys'); return JSON.parse(t);}
+import { verify, checkCheckpoint, checkLists, verifyConsistency, verifyMapProof, unhex } from './verify.js';
+import { decode } from './qr.js';
+import { T, label } from './i18n.js';
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+const $ = id => document.getElementById(id);
+const store = { get: k => JSON.parse(localStorage.getItem(k) || 'null'), set: (k, v) => localStorage.setItem(k, JSON.stringify(v)) };
+let L = store.get('saksi_lang') || 'en', redraw = () => {};
+const t = k => T[L][k] || T.en[k] || k;
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const net = async (path, opt) => { const r = await fetch(path, opt); if (!r.ok) throw new Error((await r.json()).detail || r.status); return r.json(); };
+
+function labels() {
+  document.documentElement.lang = L; $('lang').value = L;
+  document.querySelectorAll('[data-t]').forEach(e => e.textContent = t(e.dataset.t));
+  $('mode').textContent = navigator.onLine ? t('online') : t('offline');
+  if (stream) $('scan').textContent = t('stop');
 }
-document.getElementById('mode').textContent = navigator.onLine ? 'Online' : 'Offline (airplane mode OK)';
-document.getElementById('fields').value = localStorage.getItem('saksi_last_fields')||'';
-trust().catch(()=>{});
-window.go = async () => {
-  const r = document.getElementById('res');
-  try{
-    const fields = JSON.parse(document.getElementById('fields').value);
-    const bundle = JSON.parse(document.getElementById('bundle').value);
-    let latest = null;
-    if (navigator.onLine) { try{ latest=(await (await fetch(`/api/latest/${bundle.meta.dept}/${bundle.meta.record_id}`)).json()).version; }catch{} }
-    const out = await verify(fields, bundle, await trust(), latest);
-    const icon = {green:'🟢',amber:'🟡',red:'🔴'}[out.status];
-    r.className = out.status;
-    r.innerHTML = `${icon} <b>${out.status.toUpperCase()}</b><br>${out.reason}` +
-      (out.checkpoint_time_ms?`<br><small>Checkpoint: ${new Date(out.checkpoint_time_ms).toLocaleString()} · witnesses: ${out.signers.join(', ')}</small>`:'');
-  }catch(e){ r.className='red'; r.textContent='Could not read input: '+e.message; }
+$('lang').onchange = () => { L = $('lang').value; store.set('saksi_lang', L); labels(); redraw(); };
+addEventListener('online', labels); addEventListener('offline', labels);
+
+// ---- trusted keys: saved on first use, never replaced silently
+const pins = x => JSON.stringify([x.origin, x.log, Object.entries(x.witnesses).sort()]);
+async function saveTrust(n, forced = false) {
+  const old = store.get('saksi_trust');
+  if (!(await checkLists(n))) throw new Error('trusted-keys list has a bad signature');
+  if (!forced && old && old.origin && pins(old) !== pins(n)) {
+    const box = $('keys'), b = el('button', 'no', t('keys_accept')); box.replaceChildren(el('div', '', t('keys_changed')), b); box.hidden = false;
+    b.onclick = async () => { localStorage.removeItem('saksi_seen'); await saveTrust(n, true); box.hidden = true; };
+    return old;
+  }
+  if (!forced && old && old.list_size > n.list_size) return old;          // never go back to an older list
+  const others = {}; for (const [o, x] of Object.entries(n.others || (old && old.others) || {})) if (await checkLists(x)) others[o] = x;
+  const out = { ...n, others, saved_ms: Date.now() }; store.set('saksi_trust', out); return out;
+}
+async function trust() {
+  if (navigator.onLine) { try { return await saveTrust(await net('/api/trust')); } catch {} }
+  const s = store.get('saksi_trust'); if (!s) throw new Error(t('no_keys')); return s;
+}
+
+// ---- phones as witnesses: remember the last checkpoint and compare every new one with it
+async function remember(cp, tr) {
+  const all = store.get('saksi_seen') || {}, last = all[cp.origin];
+  const keep = () => { all[cp.origin] = cp; store.set('saksi_seen', all); };
+  if (navigator.onLine && cp.origin === tr.origin) net('/api/gossip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cp) }).catch(() => {});
+  if (!last) { keep(); return 'same_log'; }
+  if (last.size === cp.size) return last.root === cp.root ? 'same_log' : 'fork';
+  const [a, b] = last.size < cp.size ? [last, cp] : [cp, last];
+  let proof;
+  try { if (cp.origin !== tr.origin) throw 0; proof = (await net(`/api/consistency?old=${a.size}&new=${b.size}`)).proof; } catch { return 'cannot_compare'; }
+  if (!(await verifyConsistency(a.size, b.size, unhex(a.root), unhex(b.root), proof))) return 'fork';
+  if (b === cp) keep();
+  return 'same_log';
+}
+
+// ---- results
+const ICON = { green: '🟢', amber: '🟡', red: '🔴', info: 'ℹ️' };
+function show(status, code, more = () => []) {
+  redraw = () => { const b = el('div', 'box ' + status); b.append(el('div', 'big', `${ICON[status]} ${t(code)}`), ...more()); $('res').replaceChildren(b); };
+  redraw(); $('res').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+const facts = o => () => {
+  const s = el('small'); s.append(`${o.record_id} · ${t('version')} ${o.version}${o.latest ? ' → ' + o.latest : ''}`, el('br'), `${t('time')} ${new Date(o.checkpoint_time_ms).toLocaleString()}`, el('br'),
+    `${t('witnesses')}: ${o.signers.join(', ')}`, el('br'), `${t('officer')}: ${o.officers.join(', ')}`); return [s]; };
+function compare(fields, o) {
+  // The proof is good, but only a person can see whether this QR belongs to THIS paper.
+  redraw = () => {
+    const b = el('div', 'box info'), tb = el('table'), yes = el('button', 'yes', t('same')), no = el('button', 'no', t('differ'));
+    for (const [k, v] of Object.entries(fields)) if (k !== 'synthetic') { const r = el('tr'); r.append(el('td', '', label(k, L)), el('td', '', String(v))); tb.append(r); }
+    yes.onclick = () => show(o.status, o.code, facts(o)); no.onclick = () => show('red', 'copied', facts(o));
+    b.append(el('div', 'big', t('compare')), tb, yes, no); $('res').replaceChildren(b);
+  };
+  redraw(); $('res').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+async function check(fields, bundle, typed) {
+  const tr = await trust();
+  let latest = null;
+  if (navigator.onLine) { try { latest = (await net(`/api/latest/${encodeURIComponent(bundle.meta.dept)}/${encodeURIComponent(bundle.meta.record_id)}`)).version; } catch {} }
+  const o = await verify(fields, bundle, tr, latest);
+  if (o.status === 'red') return show('red', o.code);
+  if (await remember(bundle.checkpoint, tr) === 'fork') return show('red', 'fork', facts(o));
+  if (typed) return show(o.status, o.code, facts(o));       // the person already typed what the paper says
+  compare(fields, o);
+}
+async function handle(text) {
+  try {
+    const q = await decode(text);
+    if (q.kind === 'keys') { await saveTrust(q.data); return $('keys').hidden ? show('info', 'keys_saved') : null; }
+    if (q.kind === 'checkpoint') {
+      const tr = await trust(), s = await checkCheckpoint(q.data, tr);
+      if (q.data.origin !== tr.origin) return show('red', 'unknown_log');
+      if (!s.ok) return show('red', s.code);
+      const r = await remember(q.data, tr); return show(r === 'fork' ? 'red' : 'info', r);
+    }
+    await check(q.data.printed_fields, q.data, false);
+  } catch (e) { fail(e); }
+}
+function fail(e) { redraw = () => $('res').replaceChildren(el('div', 'box red', e.message)); redraw(); }
+
+// ---- camera and photo
+let stream = null;
+const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+const native = 'BarcodeDetector' in window ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
+async function read(src, w, h) {
+  if (native) { try { const r = await native.detect(src); if (r.length) return r[0].rawValue; } catch {} }
+  const k = Math.min(1, 1600 / Math.max(w, h)); canvas.width = w * k; canvas.height = h * k;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
+  const d = ctx.getImageData(0, 0, canvas.width, canvas.height), r = jsQR(d.data, d.width, d.height);
+  return r && r.data;
+}
+function stop() { stream?.getTracks().forEach(x => x.stop()); stream = null; $('cam').hidden = true; labels(); }
+$('scan').onclick = async () => {
+  if (stream) return stop();
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    const v = $('cam'); v.srcObject = stream; v.hidden = false; labels(); await v.play();
+    while (stream) { const x = v.videoWidth && await read(v, v.videoWidth, v.videoHeight); if (x && stream) { stop(); return handle(x); } await new Promise(r => setTimeout(r, 120)); }
+  } catch (e) { stop(); fail(new Error('Camera: ' + e.message)); }
 };
+$('photo').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const img = new Image(), url = URL.createObjectURL(f);
+  try { img.src = url; await img.decode(); const x = await read(img, img.naturalWidth, img.naturalHeight); if (!x) throw new Error('No QR code found in this photo'); await handle(x); }
+  catch (err) { fail(err); } finally { URL.revokeObjectURL(url); }
+};
+
+// ---- manual entry (kept from the first version) and look-up
+$('go').onclick = async () => {
+  try {
+    const raw = $('bundle').value.trim();
+    const bundle = raw.startsWith('SK1:') ? (await decode(raw)).data : JSON.parse(raw);
+    await check(JSON.parse($('fields').value), bundle, true);
+  } catch (e) { fail(new Error('Could not read input: ' + e.message)); }
+};
+$('look').onclick = async () => {
+  const d = $('dept').value.trim(), i = $('rid').value.trim(), out = $('found');
+  try {
+    const r = await net(`/api/lookup/${encodeURIComponent(d)}/${encodeURIComponent(i)}`); let tr = await trust();
+    if (r.checkpoint.origin !== tr.origin) tr = (tr.others || {})[r.checkpoint.origin];
+    const ok = tr && (await checkCheckpoint(r.checkpoint, tr)).ok && r.proof.dept === d && r.proof.record_id === i;
+    const s = ok ? await verifyMapProof(r.proof, r.checkpoint.map_root) : 'invalid';
+    out.className = 'box ' + (s === 'invalid' ? 'red' : 'info');
+    out.textContent = s === 'present' ? `${t('present')} v${r.proof.state.latest}${r.proof.state.status === 'revoked' ? ' · ' + t('revoked') : ''}` : t(s === 'absent' ? 'absent' : 'bad_proof');
+  } catch (e) { out.className = 'box red'; out.textContent = e.message; }
+};
+$('fields').value = localStorage.getItem('saksi_last_fields') || '';
+labels(); trust().catch(() => {});
 </script></body></html>

@@ -1,5 +1,7 @@
 // SaKSI phone verifier — the same 5 steps as saksi/verifier.py, in the browser, fully offline.
-// Uses only the browser's built-in WebCrypto (SHA-256 + Ed25519). No server needed.
+// SHA-256 comes from the browser. Ed25519 too, or from @noble/ed25519 on browsers that lack it.
+// Every result has a `code` so the page can show it in English, Hindi or Marathi.
+export const CACHE_DAYS = 7;
 const subtle = globalThis.crypto.subtle;
 const enc = new TextEncoder();
 
@@ -46,34 +48,143 @@ export async function verifyInclusion(index, size, leaf, proof, root) {
   return sn === 0 && eq(r, root);
 }
 
+// RFC 9162 section 2.1.4.2: does the new tree contain the old one unchanged?
+export async function verifyConsistency(oldSize, newSize, oldRoot, newRoot, proofHex) {
+  if (oldSize === newSize) return proofHex.length === 0 && eq(oldRoot, newRoot);
+  if (oldSize <= 0 || oldSize > newSize) return false;
+  let path = proofHex.map(unhex);
+  let fn = oldSize - 1, sn = newSize - 1;
+  if ((oldSize & (oldSize - 1)) === 0) path = [oldRoot, ...path];
+  if (!path.length) return false;
+  while (fn & 1) { fn >>= 1; sn >>= 1; }
+  let fr = path[0], sr = path[0];
+  for (const c of path.slice(1)) {
+    if (sn === 0) return false;
+    if ((fn & 1) || fn === sn) {
+      fr = await nodeHash(c, fr); sr = await nodeHash(c, sr);
+      if (!(fn & 1)) { do { fn >>= 1; sn >>= 1; } while (!((fn & 1) || fn === 0)); }
+    } else sr = await nodeHash(sr, c);
+    fn >>= 1; sn >>= 1;
+  }
+  return sn === 0 && eq(fr, oldRoot) && eq(sr, newRoot);
+}
+
 async function edVerify(pubB64, msg, sigB64) {
+  let pub, sig;
+  try { pub = unb64(pubB64); sig = unb64(sigB64); } catch { return false; }
   try {
-    const key = await subtle.importKey("raw", unb64(pubB64), { name: "Ed25519" }, false, ["verify"]);
-    return await subtle.verify({ name: "Ed25519" }, key, unb64(sigB64), msg);
-  } catch { return false; }
+    const key = await subtle.importKey("raw", pub, { name: "Ed25519" }, false, ["verify"]);
+    return await subtle.verify({ name: "Ed25519" }, key, sig, msg);
+  } catch {
+    try { return await (await import("./vendor/noble-ed25519.js")).verifyAsync(sig, msg, pub); } catch { return false; }
+  }
+}
+
+function checkpointMessage(cp) {
+  const m = { origin: cp.origin, size: cp.size, root: cp.root, timestamp_ms: cp.timestamp_ms };
+  if (cp.map_root) m.map_root = cp.map_root;
+  return enc.encode(canonical(m));
+}
+
+// Log signature + at least 2 of 3 witnesses, always with keys this phone already trusts.
+export async function checkCheckpoint(cp, trust) {
+  const msg = checkpointMessage(cp), quorum = trust.quorum || 2, good = [];
+  if (!(await edVerify(trust.log, msg, cp.log_sig))) return { ok: false, code: "log_sig", signers: good };
+  for (const [w, s] of Object.entries(cp.witness_sigs || {}))
+    if (Object.hasOwn(trust.witnesses, w) && await edVerify(trust.witnesses[w], msg, s)) good.push(w);
+  return { ok: good.length >= quorum, code: "quorum", signers: good };
+}
+
+// The officer-key and newer-version lists are signed by the log.
+export async function checkLists(t) {
+  return edVerify(t.log, enc.encode(canonical({ officers: t.officers, superseded: t.superseded, list_size: t.list_size })), t.lists_sig);
+}
+
+async function checkOfficers(body, index, keys) {
+  const signed = Object.fromEntries(Object.entries(body).filter(([k]) => k !== "officer_sig" && k !== "second_sig"));
+  const msg = enc.encode(canonical(signed)), names = [];
+  const pairs = [["officer", "officer_key", "officer_sig"]];
+  if (["second_officer", "second_key", "second_sig"].some(k => k in body)) pairs.push(["second_officer", "second_key", "second_sig"]);
+  for (const [who, kid, sig] of pairs) {
+    const k = Object.hasOwn(keys, body[kid]) ? keys[body[kid]] : null;
+    if (!k || k.officer !== body[who] || k.dept !== body.dept || index < k.from) return { ok: false, code: "officer_unknown" };
+    if (k.revoked !== null && index > k.revoked) return { ok: false, code: "officer_revoked" };
+    if (!(await edVerify(k.public, msg, body[sig] || ""))) return { ok: false, code: "officer_sig" };
+    names.push(body[who]);
+  }
+  if (names.length === 2 && names[0] === names[1]) return { ok: false, code: "officer_sig" };
+  return { ok: true, names };
+}
+
+// Latest-version map (saksi/record_map.py): "present", "absent" or "invalid".
+export async function verifyMapProof(p, mapRootHex) {
+  try {
+    const key = await sha(enc.encode(canonical([p.dept, p.record_id])));
+    const bit = (k, d) => (k[d >> 3] >> (7 - (d & 7))) & 1;
+    if (p.path.length > 256) return "invalid";
+    let node = new Uint8Array(32);
+    if (p.end) {
+      const ek = unhex(p.end.key), ev = unhex(p.end.value);
+      if (ek.length !== 32 || ev.length !== 32) return "invalid";
+      for (let d = 0; d < p.path.length; d++) if (bit(ek, d) !== bit(key, d)) return "invalid";
+      node = await sha(cat(new Uint8Array([2]), ek, ev));
+    }
+    for (let d = p.path.length - 1; d >= 0; d--) {
+      const sib = unhex(p.path[d]);
+      node = await sha(bit(key, d) ? cat(new Uint8Array([3]), sib, node) : cat(new Uint8Array([3]), node, sib));
+    }
+    if (hex(node) !== mapRootHex) return "invalid";
+    if (p.end && p.end.key === hex(key)) {
+      if (!p.state) return "invalid";
+      const v = hex(await sha(enc.encode(canonical({ latest: p.state.latest, leaf: p.state.leaf, status: p.state.status }))));
+      return v === p.end.value ? "present" : "invalid";
+    }
+    return p.state ? "invalid" : "absent";
+  } catch { return "invalid"; }
 }
 
 export async function verify(printed, bundle, trust, latestVersion = null) {
+  const red = (code, reason) => ({ status: "red", code, reason });
+  const cp = bundle.checkpoint;
+  if (trust.origin && cp.origin !== trust.origin) {          // a record from another state's log
+    const other = Object.hasOwn(trust.others || {}, cp.origin) ? trust.others[cp.origin] : null;
+    if (!other) return red("unknown_log", `Unknown log '${cp.origin}': this app has no trusted keys for it`);
+    trust = { ...other, saved_ms: trust.saved_ms };
+  }
   const fh = {};
   for (const k of Object.keys(printed)) {
-    if (!(k in bundle.salts)) return { status: "red", reason: `printed field '${k}' has no salt: paper does not match record` };
+    if (!Object.hasOwn(bundle.salts, k)) return red("mismatch", `printed field '${k}' has no salt: paper does not match record`);
     fh[k] = await fieldHash(k, printed[k], bundle.salts[k]);
   }
   const body = { ...bundle.meta, field_hashes: fh };
   const leaf = await leafHash(enc.encode(canonical(body)));
-  const cp = bundle.checkpoint;
   if (!(await verifyInclusion(bundle.index, cp.size, leaf, bundle.proof.map(unhex), unhex(cp.root))))
-    return { status: "red", reason: "The printed details do not match the log. This paper was altered or is forged." };
-  const msg = enc.encode(canonical({ origin: cp.origin, size: cp.size, root: cp.root, timestamp_ms: cp.timestamp_ms }));
-  if (!(await edVerify(trust.log, msg, cp.log_sig))) return { status: "red", reason: "Checkpoint not signed by the log" };
-  const good = [];
-  for (const [w, s] of Object.entries(cp.witness_sigs || {}))
-    if (trust.witnesses[w] && await edVerify(trust.witnesses[w], msg, s)) good.push(w);
-  if (good.length < (trust.quorum || 2)) return { status: "red", reason: `Only ${good.length} witness signatures (need ${trust.quorum || 2})` };
+    return red("mismatch", "The printed details do not match the log. This paper was altered or is forged.");
+  const sigs = await checkCheckpoint(cp, trust);
+  if (!sigs.ok) return red(sigs.code, sigs.code === "log_sig" ? "Checkpoint not signed by the log"
+    : `Only ${sigs.signers.length} witness signatures (need ${trust.quorum || 2})`);
+  let officers = [];
+  if (trust.officers) {
+    const o = await checkOfficers(body, bundle.index, trust.officers);
+    if (!o.ok) return red(o.code, "Officer signature not accepted: " + { officer_unknown: "unknown key", officer_revoked: "the key was revoked before this record was logged", officer_sig: "invalid signature" }[o.code]);
+    officers = o.names;
+  }
   const m = bundle.meta;
-  const base = { dept: m.dept, record_id: m.record_id, version: m.version, checkpoint_time_ms: cp.timestamp_ms, signers: good };
+  const base = { dept: m.dept, record_id: m.record_id, version: m.version, checkpoint_time_ms: cp.timestamp_ms, signers: sigs.signers, officers };
+  const amber = (code, reason, extra = {}) => ({ ...base, status: "amber", code, reason, ...extra });
+  if (m.kind === "revoke") return amber("revoked", "This record has been REVOKED. Do not accept it.");
+  const id = `${m.dept}|${m.record_id}`, online = latestVersion !== null;
+  const known = Object.hasOwn(trust.superseded || {}, id) ? trust.superseded[id] : null;
+  if (known && known.version > m.version) {                   // works offline, from the saved list
+    if (known.revoked) return amber("revoked", "This record was later REVOKED. Do not accept it.");
+    latestVersion = Math.max(latestVersion || 0, known.version);
+  }
   if (latestVersion !== null && latestVersion > m.version)
-    return { ...base, status: "amber", reason: `Genuine, but a newer version (v${latestVersion}) exists. Ask for the latest copy.` };
-  return { ...base, status: "green", reason: `Logged by ${m.dept} (v${m.version}) and unchanged since.` +
-    (latestVersion === null ? " Offline check: valid as of the checkpoint time shown; it cannot know about later corrections." : "") };
+    return amber("newer", `Genuine, but a newer version (v${latestVersion}) exists. Ask for the latest copy.`, { latest: latestVersion });
+  if (!online && trust.saved_ms && Date.now() - trust.saved_ms > CACHE_DAYS * 86400000)
+    return amber("stale", `Matches the log, but this phone's saved lists are more than ${CACHE_DAYS} days old. Go online to check for changes.`);
+  return { ...base, status: "green", code: online ? "ok" : "ok_offline", reason: `Logged by ${m.dept} (v${m.version}) and unchanged since.` +
+    (online ? "" : " Offline check: valid as of the checkpoint time shown; it cannot know about later corrections.") };
 }
+
+export { unhex };
