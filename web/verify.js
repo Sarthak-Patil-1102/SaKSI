@@ -97,7 +97,7 @@ export async function checkCheckpoint(cp, trust) {
 
 // The officer-key and newer-version lists are signed by the log.
 export async function checkLists(t) {
-  return edVerify(t.log, enc.encode(canonical({ officers: t.officers, superseded: t.superseded, list_size: t.list_size })), t.lists_sig);
+  return edVerify(t.log, enc.encode(canonical({ officers: t.officers, disowned: t.disowned, superseded: t.superseded, list_size: t.list_size })), t.lists_sig);
 }
 
 async function checkOfficers(body, index, keys) {
@@ -156,7 +156,9 @@ export async function verify(printed, bundle, trust, latestVersion = null) {
     if (!Object.hasOwn(bundle.salts, k)) return red("mismatch", `printed field '${k}' has no salt: paper does not match record`);
     fh[k] = await fieldHash(k, printed[k], bundle.salts[k]);
   }
-  const body = { ...bundle.meta, field_hashes: fh };
+  const hidden = bundle.hidden || {};                        // fields the holder chose not to share: only their hashes
+  if (Object.keys(hidden).some(k => k in fh)) return red("mismatch", "a field is both shown and hidden");
+  const body = { ...bundle.meta, field_hashes: { ...fh, ...hidden } };
   const leaf = await leafHash(enc.encode(canonical(body)));
   if (!(await verifyInclusion(bundle.index, cp.size, leaf, bundle.proof.map(unhex), unhex(cp.root))))
     return red("mismatch", "The printed details do not match the log. This paper was altered or is forged.");
@@ -169,8 +171,10 @@ export async function verify(printed, bundle, trust, latestVersion = null) {
     if (!o.ok) return red(o.code, "Officer signature not accepted: " + { officer_unknown: "unknown key", officer_revoked: "the key was revoked before this record was logged", officer_sig: "invalid signature" }[o.code]);
     officers = o.names;
   }
+  if (Object.hasOwn(trust.disowned || {}, body.dept) && trust.disowned[body.dept].includes(bundle.index))
+    return red("disowned", "The department declared this entry forged: it was signed with a stolen key");
   const m = bundle.meta;
-  const base = { dept: m.dept, record_id: m.record_id, version: m.version, checkpoint_time_ms: cp.timestamp_ms, signers: sigs.signers, officers };
+  const base = { dept: m.dept, record_id: m.record_id, version: m.version, record_type: m.record_type, hidden: Object.keys(hidden).sort(), checkpoint_time_ms: cp.timestamp_ms, signers: sigs.signers, officers };
   const amber = (code, reason, extra = {}) => ({ ...base, status: "amber", code, reason, ...extra });
   if (m.kind === "revoke") return amber("revoked", "This record has been REVOKED. Do not accept it.");
   const id = `${m.dept}|${m.record_id}`, online = latestVersion !== null;
@@ -185,6 +189,18 @@ export async function verify(printed, bundle, trust, latestVersion = null) {
     return amber("stale", `Matches the log, but this phone's saved lists are more than ${CACHE_DAYS} days old. Go online to check for changes.`);
   return { ...base, status: "green", code: online ? "ok" : "ok_offline", reason: `Logged by ${m.dept} (v${m.version}) and unchanged since.` +
     (online ? "" : " Offline check: valid as of the checkpoint time shown; it cannot know about later corrections.") };
+}
+
+// RTI receipt: this office received exactly this question on this date.
+export async function verifyReceipt(r, trust) {
+  const red = code => ({ status: "red", code }), e = r.entry, cp = r.checkpoint;
+  if (e.type !== "rti_application" || await fieldHash("question", r.question, r.salt) !== e.question_hash) return red("receipt_bad");
+  if (cp.origin !== trust.origin) return red("unknown_log");
+  if (!(await verifyInclusion(r.index, cp.size, await leafHash(enc.encode(canonical(e))), r.proof.map(unhex), unhex(cp.root)))) return red("receipt_bad");
+  const s = await checkCheckpoint(cp, trust);
+  if (!s.ok) return red(s.code);
+  const o = await checkOfficers(e, r.index, trust.officers || {});
+  return o.ok ? { status: "green", code: "receipt_ok", signers: s.signers, officers: o.names } : red(o.code);
 }
 
 export { unhex };

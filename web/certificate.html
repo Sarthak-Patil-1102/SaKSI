@@ -10,6 +10,7 @@ textarea{width:100%;height:140px;font-size:10px}#qr{display:block;width:95mm;max
 <img id="qr" alt="QR code with the record's details, proof and signed checkpoint">
 <div class="screen">
 <button onclick="print()">Print</button> <button id="forge">Demo: print a forged copy with this real QR</button>
+<details id="share"><summary>Share only some details</summary><p>Tick what you want to show. The rest stays hidden, and the phone says so.</p><div id="pick"></div><img id="sqr" alt="QR code with only the chosen details" style="display:none;width:95mm;max-width:100%"></details>
 <details><summary>Proof as text (without the printed fields)</summary><textarea id="b" readonly></textarea></details>
 <p><a id="v" href="verify.html">Open phone verifier with this record →</a></p></div>
 <script type="module">
@@ -22,6 +23,10 @@ fetch(`/api/bundle/${path}`).then(async r=>{const b=await r.json(); if(!r.ok) th
  $('title').textContent=`${b.meta.record_type} · ${b.meta.record_id} · v${b.meta.version}`+(b.meta.kind==='revoke'?' · REVOKED':'');
  draw(b.printed_fields);
  $('qr').src=`/api/qr/record/${path}.svg`;          // the QR carries fields + salts + proof + checkpoint
+ const pick=()=>{const on=[...document.querySelectorAll('#pick input:checked')].map(x=>x.value), im=$('sqr');
+  im.style.display=on.length?'block':'none'; if(on.length) im.src=`/api/qr/share/${path}.svg?show=${encodeURIComponent(on.join(','))}`;};
+ $('pick').replaceChildren(...Object.keys(b.printed_fields).filter(k=>k!=='synthetic').map(k=>{const l=document.createElement('label'),c=document.createElement('input');
+  c.type='checkbox';c.value=k;c.onchange=pick;l.append(c,' '+label(k)+'  ');return l;}));
  const text={...b}; delete text.printed_fields; $('b').value=JSON.stringify(text);
  localStorage.setItem('saksi_last_fields',JSON.stringify(b.printed_fields));
  $('forge').onclick=()=>{const k=['owner','student','applicant','holder','awarded_to'].find(x=>x in b.printed_fields); draw({...b.printed_fields,[k]:'Corrupt Buyer'});};

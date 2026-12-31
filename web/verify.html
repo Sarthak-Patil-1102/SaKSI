@@ -11,11 +11,12 @@ header{display:flex;justify-content:space-between;align-items:center;gap:8px}sel
 table{width:100%;border-collapse:collapse;margin:8px 0;font-size:18px}td{padding:7px 4px;border-bottom:1px solid #ffffff22;overflow-wrap:anywhere}td:first-child{color:#b9c2cf;font-size:14px;width:38%}
 [hidden]{display:none!important}details{margin:12px 0}</style></head><body>
 <header><b>SaKSI साक्षी</b><select id="lang" aria-label="Language"><option value="en">English</option><option value="hi">हिन्दी</option><option value="mr">मराठी</option></select></header>
-<h2 data-t="title"></h2>
+<h2 id="head" data-t="title"></h2><p id="banksub" data-t="bank_sub" hidden></p>
 <small id="mode"></small>
 <div id="keys" class="box amber" hidden></div>
 <video id="cam" playsinline muted hidden></video>
 <button id="scan" data-t="scan"></button>
+<button id="noqr" class="plain" data-t="bank_none" hidden></button>
 <label class="btn plain"><span data-t="photo"></span><input id="photo" type="file" accept="image/*" hidden></label>
 <div id="res" aria-live="polite"></div>
 <details id="manual"><summary data-t="manual"></summary>
@@ -28,12 +29,14 @@ table{width:100%;border-collapse:collapse;margin:8px 0;font-size:18px}td{padding
 <p><small data-t="limits"></small></p>
 <script src="vendor/jsQR.js"></script>
 <script type="module">
-import { verify, checkCheckpoint, checkLists, verifyConsistency, verifyMapProof, unhex } from './verify.js';
+import { verify, checkCheckpoint, checkLists, verifyConsistency, verifyMapProof, verifyReceipt, unhex } from './verify.js';
 import { decode } from './qr.js';
 import { T, label } from './i18n.js';
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 const $ = id => document.getElementById(id);
 const store = { get: k => JSON.parse(localStorage.getItem(k) || 'null'), set: (k, v) => localStorage.setItem(k, JSON.stringify(v)) };
+const BANK = new URLSearchParams(location.search).has('bank');          // the same check, at a bank counter
+if (BANK) { $('head').dataset.t = 'bank'; $('banksub').hidden = $('noqr').hidden = false; document.title = 'Demo Bank · SaKSI'; }
 let L = store.get('saksi_lang') || 'en', redraw = () => {};
 const t = k => T[L][k] || T.en[k] || k;
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -82,22 +85,73 @@ async function remember(cp, tr) {
   return 'same_log';
 }
 
+// ---- read aloud, with the voices this phone already has (works offline if the voice is installed)
+const LANG = { en: ['en-IN', 'en'], hi: ['hi-IN', 'hi'], mr: ['mr-IN', 'mr', 'hi-IN', 'hi'] };
+function voice() {
+  const all = window.speechSynthesis ? speechSynthesis.getVoices() : [], norm = v => v.lang.replace('_', '-');
+  for (const l of LANG[L]) { const v = all.find(x => norm(x) === l) || all.find(x => norm(x).startsWith(l + '-')); if (v) return v; }
+  return null;
+}
+function speakButton(text) {
+  const b = el('button', 'plain', '🔊 ' + t('speak'));
+  b.onclick = () => {
+    const v = voice(); if (!v) { b.textContent = t('no_voice'); return; }
+    speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.voice = v; u.lang = v.lang; u.rate = .95; window.saksiSpoken = text; speechSynthesis.speak(u);
+  };
+  return b;
+}
+window.speechSynthesis?.getVoices();
+
 // ---- results
 const ICON = { green: '🟢', amber: '🟡', red: '🔴', info: 'ℹ️' };
 function show(status, code, more = () => []) {
-  redraw = () => { const b = el('div', 'box ' + status); b.append(el('div', 'big', `${ICON[status]} ${t(code)}`), ...more()); $('res').replaceChildren(b); };
+  redraw = () => { const b = el('div', 'box ' + status); b.append(el('div', 'big', `${ICON[status]} ${t(code)}`), ...more(), speakButton(t(code))); $('res').replaceChildren(b); };
   redraw(); $('res').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+// The bank's rule: accept only a complete, latest land record with a good proof and no open alarm.
+async function finish(o) {
+  if (!BANK) return show(o.status, o.code, facts(o));
+  const why = [];
+  let status = 'green', code = 'bank_yes';
+  if (o.status !== 'green') { status = 'red'; code = 'bank_no'; why.push(t(o.code)); }
+  else if (o.record_type !== '7/12' || o.hidden.length) { status = 'red'; code = 'bank_no'; why.push('bank_land'); }
+  else {
+    try {
+      if (o.code !== 'ok') throw 0;
+      const { flags } = await net(`/api/flags/${encodeURIComponent(o.dept)}/${encodeURIComponent(o.record_id)}`);
+      if (flags.length) { status = 'amber'; code = 'bank_hold'; why.push('bank_flag', flags.join(', ')); }
+    } catch { status = 'amber'; code = 'bank_hold'; why.push('bank_online'); }
+  }
+  show(status, code, () => [el('p', '', why.map(t).join(': ')), ...facts(o)()]);
+}
+const refuse = (code, more) => BANK ? show('red', 'bank_no', () => [el('p', '', t(code))]) : show('red', code, more);
+$('noqr').onclick = () => refuse('bank_none');
+function whoButton(o) {
+  const b = el('button', 'plain', t('who'));
+  b.onclick = async () => {
+    try {
+      const list = await net(`/api/access/${encodeURIComponent(o.dept)}/${encodeURIComponent(o.record_id)}`), d = el('div');
+      if (!list.length) d.textContent = t('nobody');
+      for (const a of list.slice(-10).reverse()) d.append(el('div', '', `${new Date(a.time_ms).toLocaleString()} · ${a.officer} · ${a.purpose} (#${a.index})`));
+      b.replaceWith(d);
+    } catch { b.textContent = t('bank_online'); }
+  };
+  return b;
 }
 const facts = o => () => {
   const s = el('small'); s.append(`${o.record_id} · ${t('version')} ${o.version}${o.latest ? ' → ' + o.latest : ''}`, el('br'), `${t('time')} ${new Date(o.checkpoint_time_ms).toLocaleString()}`, el('br'),
-    `${t('witnesses')}: ${o.signers.join(', ')}`, el('br'), `${t('officer')}: ${o.officers.join(', ')}`); return [s]; };
+    `${t('witnesses')}: ${o.signers.join(', ')}`, el('br'), `${t('officer')}: ${o.officers.join(', ')}`);
+  if (o.hidden.length) s.append(el('br'), `${t('hidden')}: ${o.hidden.map(k => label(k, L)).join(', ')}`);
+  return navigator.onLine ? [s, whoButton(o)] : [s]; };
 function compare(fields, o) {
   // The proof is good, but only a person can see whether this QR belongs to THIS paper.
   redraw = () => {
     const b = el('div', 'box info'), tb = el('table'), yes = el('button', 'yes', t('same')), no = el('button', 'no', t('differ'));
     for (const [k, v] of Object.entries(fields)) if (k !== 'synthetic') { const r = el('tr'); r.append(el('td', '', label(k, L)), el('td', '', String(v))); tb.append(r); }
-    yes.onclick = () => show(o.status, o.code, facts(o)); no.onclick = () => show('red', 'copied', facts(o));
-    b.append(el('div', 'big', t('compare')), tb, yes, no); $('res').replaceChildren(b);
+    yes.onclick = () => finish(o); no.onclick = () => refuse('copied', facts(o));
+    if (o.hidden.length) tb.append(el('caption', '', `${t('hidden')}: ${o.hidden.map(k => label(k, L)).join(', ')}`));
+    const said = Object.entries(fields).filter(([k]) => k !== 'synthetic').map(([k, v]) => `${label(k, L)}: ${v}`).join('. ');
+    b.append(el('div', 'big', t('compare')), tb, yes, no, speakButton(`${t('compare')} ${said}`)); $('res').replaceChildren(b);
   };
   redraw(); $('res').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
@@ -106,14 +160,30 @@ async function check(fields, bundle, typed) {
   let latest = null;
   if (navigator.onLine) { try { latest = (await net(`/api/latest/${encodeURIComponent(bundle.meta.dept)}/${encodeURIComponent(bundle.meta.record_id)}`)).version; } catch {} }
   const o = await verify(fields, bundle, tr, latest);
-  if (o.status === 'red') return show('red', o.code);
-  if (await remember(bundle.checkpoint, tr) === 'fork') return show('red', 'fork', facts(o));
-  if (typed) return show(o.status, o.code, facts(o));       // the person already typed what the paper says
+  if (o.status === 'red') return refuse(o.code);
+  if (await remember(bundle.checkpoint, tr) === 'fork') return refuse('fork', facts(o));
+  if (typed) return finish(o);       // the person already typed what the paper says
   compare(fields, o);
+}
+async function receipt(r) {
+  const tr = await trust(), o = await verifyReceipt(r, tr);
+  if (o.status === 'red') return show('red', o.code);
+  if (await remember(r.checkpoint, tr) === 'fork') return show('red', 'fork');
+  let st = null;
+  if (navigator.onLine) { try { st = await net(`/api/rti/${encodeURIComponent(r.entry.app_id)}/status`); } catch {} }
+  show('green', 'receipt_ok', () => {
+    const tb = el('table'), row = (k, v) => { const x = el('tr'); x.append(el('td', '', k), el('td', '', v)); tb.append(x); };
+    row('ID', r.entry.app_id); row(label('office', L), r.entry.office); row(t('question'), r.question); row(t('received'), r.entry.received_on); row(t('due'), r.entry.due_on);
+    if (st && st.replied_on) row(t('replied'), st.replied_on);
+    const late = new Date().toLocaleDateString('en-CA') > r.entry.due_on;
+    return st && !st.replied_on ? [tb, el('p', 'big', t(late ? 'overdue' : 'waiting'))] : [tb];
+  });
 }
 async function handle(text) {
   try {
+    if (BANK && !text.startsWith('SK')) return refuse('bank_none');
     const q = await decode(text);
+    if (q.kind === 'receipt') return BANK ? refuse('bank_land') : await receipt(q.data);
     if (q.kind === 'keys') { await saveTrust(q.data); return $('keys').hidden ? show('info', 'keys_saved') : null; }
     if (q.kind === 'checkpoint') {
       const tr = await trust(), s = await checkCheckpoint(q.data, tr);

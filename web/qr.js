@@ -33,12 +33,14 @@ const b64 = b => btoa(String.fromCharCode(...b));
 export async function decode(text) {
   if (text.startsWith("SKT1:")) return { kind: "keys", data: await inflateJson(b45decode(text.slice(5))) };
   if (text.startsWith("SKC1:")) return { kind: "checkpoint", data: await inflateJson(b45decode(text.slice(5))) };
+  if (text.startsWith("SKR1:")) return { kind: "receipt", data: await inflateJson(b45decode(text.slice(5))) };
   if (!text.startsWith("SK1:")) throw new Error("not a SaKSI QR code");
   const all = b45decode(text.slice(4)), n = all[0] * 256 + all[1];
   const h = await inflateJson(all.slice(2, 2 + n));
   let at = 2 + n;
   const take = k => { if (at + k > all.length) throw new Error("QR data is incomplete"); at += k; return all.slice(at - k, at); };
   const salts = {}; for (const k of Object.keys(h.f).sort()) salts[k] = hex(take(16));
+  const hidden = {}; for (const k of h.h || []) hidden[k] = hex(take(32));
   const root = hex(take(32)), log_sig = b64(take(64));
   const witness_sigs = {}; for (const w of h.w) witness_sigs[w] = b64(take(64));
   const meta = { ...h.m }; for (const k of h.g) meta[k] = b64(take(64));
@@ -46,6 +48,6 @@ export async function decode(text) {
   meta.prev_leaf = h.x[1] ? hex(take(32)) : null;
   if ((all.length - at) % 32) throw new Error("QR data is incomplete");
   const proof = []; while (at < all.length) proof.push(hex(take(32)));
-  return { kind: "record", data: { v: 1, printed_fields: h.f, salts, meta, index: h.i, proof,
+  return { kind: "record", data: { v: 1, printed_fields: h.f, salts, ...(h.h ? { hidden } : {}), meta, index: h.i, proof,
     checkpoint: { origin: h.o, size: h.n, root, timestamp_ms: h.t, log_sig, witness_sigs, map_root } } };
 }

@@ -1,12 +1,12 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="icon.svg"><title>SaKSI console · Team Aerox</title>
 <style>
-body{margin:0;font-family:system-ui,sans-serif;background:#f6f7f9;color:#1d2430}header{background:#fff;border-bottom:1px solid #dde1e7;padding:12px 22px;display:flex;gap:18px;align-items:center;flex-wrap:wrap}
-header b{font-size:19px}nav button{background:none;color:#1d2430;border:0;padding:8px 10px;border-radius:6px;font-size:14px;cursor:pointer}nav button.on{background:#e6edff;color:#1f47b5}
-main{max-width:1080px;margin:0 auto;padding:18px 22px}h2{font-size:18px;margin:18px 0 8px}table{width:100%;border-collapse:collapse;background:#fff;font-size:14px}td,th{text-align:left;padding:7px 8px;border-bottom:1px solid #e6e9ee}
+body{margin:0;font-family:system-ui,sans-serif;background:#f6f7f9;color:#1d2430}header{background:#fff;border-bottom:1px solid #dde1e7;padding:10px 18px;display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap;font-size:14px}
+header b{font-size:19px}nav button{background:none;color:#1d2430;border:0;padding:7px 7px;border-radius:6px;font-size:13.5px;cursor:pointer}nav button.on{background:#e6edff;color:#1f47b5}
+main{max-width:1180px;margin:0 auto;padding:18px 22px}h2{font-size:18px;margin:18px 0 8px}table{width:100%;border-collapse:collapse;background:#fff;font-size:14px}td,th{text-align:left;padding:7px 8px;border-bottom:1px solid #e6e9ee}
 button{background:#2d5bd7;color:#fff;border:0;border-radius:6px;padding:7px 11px;font-size:13px;cursor:pointer;margin:2px}button:disabled{background:#aeb6c2;cursor:default}button.red{background:#b3322f}button.grey{background:#5a6474}
 input,select{padding:7px;border:1px solid #c5ccd6;border-radius:6px;font-size:14px;margin:2px}.bad{color:#b3261e}.ok{color:#17734a}.msg{background:#fff7dd;border:1px solid #ecd88f;padding:10px;border-radius:6px;margin:10px 0;overflow-wrap:anywhere}
-.row{display:flex;gap:18px;flex-wrap:wrap}.row>div{flex:1;min-width:300px}img.qr{width:300px;max-width:100%;background:#fff}label{display:grid;grid-template-columns:150px 1fr;align-items:center;font-size:14px;margin:6px 0}label input[type=checkbox]{justify-self:start}.links{margin:0 0 12px}a{color:#1f47b5}small{color:#5a6474}
+.row{display:flex;gap:18px;flex-wrap:wrap}.row>div{flex:1;min-width:300px}svg text{pointer-events:none}.plot{cursor:pointer;transition:fill .5s;stroke:#fff;stroke-width:4}.plot:hover,.plot:focus{stroke:#1d2430;outline:none}.plot.sel{stroke:#1d2430}.key span{display:inline-block;width:12px;height:12px;border-radius:3px;margin:0 5px 0 14px}input[type=range]{width:100%;padding:0}@keyframes flash{50%{opacity:.35}}.hit{animation:flash .5s 4}@media(prefers-reduced-motion:reduce){.hit{animation:none}}img.qr{width:300px;max-width:100%;background:#fff}label{display:grid;grid-template-columns:150px 1fr;align-items:center;font-size:14px;margin:6px 0}label input[type=checkbox]{justify-self:start}.links{margin:0 0 12px}a{color:#1f47b5}small{color:#5a6474}
 </style></head><body><div id="app"></div>
 <script src="vendor/react.production.min.js"></script><script src="vendor/react-dom.production.min.js"></script><script src="vendor/htm.js"></script>
 <script type="module">
@@ -19,22 +19,21 @@ const call = async (path, body) => {
 const who = f => f.owner || f.student || f.applicant || f.holder || f.awarded_to;
 
 // The same alarm seen by several monitors or witnesses is one line that names them all.
-const group=as=>{const m=new Map();for(const a of as){const k=a.kind+'|'+a.detail,w=a.monitor||a.witness||a.dept||'';if(m.has(k))m.get(k).by.add(w);else m.set(k,{...a,by:new Set([w])});}return [...m.values()].reverse();};
+const group=as=>{const m=new globalThis.Map();for(const a of as){const k=a.kind+'|'+a.detail,w=a.monitor||a.witness||a.dept||'';if(m.has(k))m.get(k).by.add(w);else m.set(k,{...a,by:new Set([w])});}return [...m.values()].reverse();};
 
 function Records({ s, act }) {
-  const [dept, setDept] = useState('REV-PUNE'), [id, setId] = useState('712-PUNE-001'), [edit, setEdit] = useState({}), [why, setWhy] = useState('area re-measured');
+  const [dept, setDept] = useState('REV-PUNE'), [id, setId] = useState(''), [edit, setEdit] = useState({}), [why, setWhy] = useState('area re-measured');
   const [ap, setAp] = useState({ deed_no: '', owner_otp: false, second_officer: '' }), [hist, setHist] = useState(null);
-  const d = s.departments[dept], rec = d.records.find(r => r.record_id === id) || d.records[0];
-  const pick = (c, i) => { setDept(c); setId(i); setEdit({}); setHist(null); };
-  if (!rec) return html`<p>No records.</p>`;
-  const fields = { ...rec.fields, ...edit }, seconds = s.officers.filter(o => o.dept === dept && o.revoked === null).map(o => o.officer);
+  const d = s.departments[dept], rec = d.records.find(r => r.record_id === id);
+  const pick = (c, i) => { setDept(c); setId(i); setEdit({}); setHist(null); if (i) call('/api/open', { dept: c, record_id: i, officer: s.main_officers[c], purpose: 'counter service' }).catch(() => {}); };
+  const fields = rec ? { ...rec.fields, ...edit } : {}, seconds = s.officers.filter(o => o.dept === dept && o.revoked === null).map(o => o.officer);
   const set = (k, v) => setEdit({ ...edit, [k]: typeof rec.fields[k] === 'number' ? parseInt(v || 0, 10) : v });
-  const p = `${dept}/${encodeURIComponent(rec.record_id)}`;
+  const p = rec && `${dept}/${encodeURIComponent(rec.record_id)}`;
   return html`<div class="row"><div><h2>Records</h2>
     <select value=${dept} onChange=${e => pick(e.target.value, '')}>${Object.entries(s.departments).map(([c, x]) => html`<option key=${c} value=${c}>${x.name}</option>`)}</select>
     <table><tbody>${d.records.map(r => html`<tr key=${r.record_id}><td><a href="#" onClick=${e => { e.preventDefault(); pick(dept, r.record_id); }}>${r.record_id}</a></td><td>v${r.version}</td><td>${who(r.fields)}</td><td class="bad">${r.kind === 'revoke' ? 'revoked' : ''}</td></tr>`)}</tbody></table>
     ${Object.entries(s.other_states).map(([c, x]) => html`<div key=${c}><h2>${x.name}</h2><p><small>A separate log with its own keys. The same phone app checks it.</small></p><table><tbody>${x.records.map(r => html`<tr key=${r.record_id}><td><a href=${`/certificate.html?dept=${c}&id=${r.record_id}`} target="_blank">${r.record_id}</a></td><td>v${r.version}</td><td>${who(r.fields)}</td></tr>`)}</tbody></table></div>`)}</div>
-    <div><h2>${rec.record_id} v${rec.version}</h2>
+    ${!rec ? html`<div><h2>Pick a record</h2><p>Opening one is logged, so its owner can see which official looked at it.</p></div>` : html`<div><h2>${rec.record_id} v${rec.version}</h2>
     <p class="links"><a href=${`/certificate.html?dept=${dept}&id=${encodeURIComponent(rec.record_id)}`} target="_blank">Print with QR</a> · <a href=${`/api/evidence/${p}.zip`}>Evidence pack</a> · <a href=${`/api/credential/${p}`} target="_blank">Verifiable Credential</a></p>
     ${Object.keys(rec.fields).filter(k => k !== 'synthetic').map(k => html`<label key=${k}>${label(k)} <input value=${fields[k]} onChange=${e => set(k, e.target.value)} /></label>`)}
     <label>Reason <input value=${why} size="34" onChange=${e => setWhy(e.target.value)} /></label>
@@ -45,7 +44,7 @@ function Records({ s, act }) {
     <button class="red" onClick=${() => act('Record revoked', () => call('/api/revoke', { dept, record_id: rec.record_id, reason: why, second_officer: ap.second_officer || null }))}>Revoke</button>
     <button class="grey" onClick=${async () => setHist(await call(`/api/history/${p}`))}>History</button>
     ${hist && html`<table><tbody>${hist.map(e => html`<tr key=${e.index}><td>#${e.index}</td><td>${e.body.version ? 'v' + e.body.version : ''} ${e.body.kind || e.body.type}</td><td>${e.body.reason || e.body.explanation}</td><td>${e.body.officer}${e.body.second_officer ? ' + ' + e.body.second_officer : ''}</td></tr>`)}</tbody></table>`}
-    </div></div>`;
+    </div>`}</div>`;
 }
 function Issue({ s, act }) {
   const [dept, setDept] = useState('REV-PUNE'), [f, setF] = useState({}), [id, setId] = useState(''), [done, setDone] = useState(null);
@@ -69,13 +68,17 @@ function Alerts({ s }) {
   return html`<h2>Alerts</h2><table><tbody>${s.alerts.length ? group(s.alerts).map((a, i) => html`<tr key=${i}><td class="bad"><b>${a.kind}</b></td><td>${[...a.by].join(', ')}</td><td>${a.detail}</td></tr>`) : html`<tr><td class="ok">No alerts. History intact.</td></tr>`}</tbody></table>
     <h2>Messages to record owners (simulated SMS)</h2><table><tbody>${s.notices.slice().reverse().map((n, i) => html`<tr key=${i}><td>${new Date(n.time_ms).toLocaleTimeString()}</td><td>${n.text}</td></tr>`)}</tbody></table>`;
 }
-function Rti() {
-  const [r, setR] = useState(null); useEffect(() => { call('/api/rti').then(setR); }, []);
+function Rti({ s, act }) {
+  const [r, setR] = useState(null), [f, setF] = useState({ office: 'Water Supply', question: '' }), [got, setGot] = useState('');
+  useEffect(() => { call('/api/rti').then(setR); }, [s.log_size]);
+  const file = () => act('Application logged. Give the applicant the receipt.', async () => { const x = await call('/api/rti/apply', f); setGot(x.app_id); setF({ ...f, question: '' }); });
   if (!r) return null;
-  return html`<h2>RTI report card</h2><p><small>Computed only from the public log, as of ${r.as_of}. Synthetic data.</small></p>
+  return html`<h2>File an RTI application</h2><div style=${{ maxWidth: 520 }}><label>Office <input value=${f.office} onChange=${e => setF({ ...f, office: e.target.value })} /></label><label>Question <input value=${f.question} placeholder="Synthetic question" onChange=${e => setF({ ...f, question: e.target.value })} /></label>
+    <button disabled=${!f.question.trim() || !f.office.trim()} onClick=${file}>File application</button>${got && html` <a href=${'/receipt.html?id=' + got} target="_blank">Print receipt ${got}</a> <button class="grey" onClick=${() => act('Reply logged', () => call(`/api/rti/${got}/reply`, { text: 'Synthetic reply' }))}>Office replies to ${got}</button>`}</div>
+    <h2>RTI report card</h2><p><small>Computed only from the public log, as of ${r.as_of}. Synthetic data.</small></p>
     <table><thead><tr><th>Office</th><th>Received</th><th>On time</th><th>Late</th><th>Pending</th><th>Overdue</th><th>On-time rate</th></tr></thead><tbody>
     ${Object.entries(r.offices).map(([o, x]) => html`<tr key=${o}><td>${o}</td><td>${x.received}</td><td>${x.on_time}</td><td>${x.late}</td><td>${x.pending}</td><td class=${x.overdue ? 'bad' : ''}>${x.overdue}</td><td>${x.on_time_percent === null ? '-' : x.on_time_percent + '%'}</td></tr>`)}</tbody></table>
-    <h2>Overdue replies</h2><table><tbody>${r.overdue.map(o => html`<tr key=${o.app_id}><td>${o.app_id}</td><td>${o.office}</td><td>${o.days_overdue} days overdue</td><td><a href=${`/api/rti/${o.app_id}/appeal.txt`} target="_blank">Draft first appeal</a></td></tr>`)}</tbody></table>`;
+    <h2>Overdue replies</h2><table><tbody>${r.overdue.map(o => html`<tr key=${o.app_id}><td>${o.app_id}</td><td>${o.office}</td><td>${o.days_overdue} days overdue</td><td><a href=${`/api/rti/${o.app_id}/appeal.txt`} target="_blank">Draft first appeal</a> · <a href=${'/receipt.html?id=' + o.app_id} target="_blank">Receipt</a></td></tr>`)}</tbody></table>`;
 }
 function Tenders({ s, act }) {
   const [id, setId] = useState('TENDER-1'), [bidder, setB] = useState('Bidder-A'), [amt, setAmt] = useState(100), [mine, setMine] = useState({});
@@ -89,10 +92,63 @@ function Tenders({ s, act }) {
     ${s.tenders.map(x => html`<div key=${x.tender_id}><h2>${x.tender_id}: ${x.open ? 'open' : 'closed'}</h2><table><tbody>${Object.entries(x.bids).map(([b, v]) => html`<tr key=${b}><td>${b}</td><td>${v.amount === null ? 'sealed ' + v.commitment.slice(0, 16) + '…' : v.amount + ' lakh'}</td><td>${x.lowest_bidder === b ? 'lowest' : ''}</td></tr>`)}</tbody></table>${x.problems.map((q, i) => html`<p class="bad" key=${i}>${q}</p>`)}</div>`)}`;
 }
 function Keys({ s, act }) {
+  const [rep, setRep] = useState(null), look = o => call('/api/keys/report/' + o).then(setRep);
+  useEffect(() => { if (rep) look(rep.officer).catch(() => {}); }, [s.log_size]);
+  const names = xs => xs.length ? xs.map(x => `${x.record_id} v${x.version} (#${x.index})`).join(', ') : 'none';
   return html`<h2>Officer keys</h2><p><small>Every change to a key is a log entry. Records logged before a revocation stay valid.</small></p>
     <table><tbody>${s.officers.map(o => html`<tr key=${o.key_id}><td>${o.officer}</td><td>${o.dept}</td><td><code>${o.key_id}</code></td><td>${o.revoked === null ? html`<span class="ok">active</span>` : html`<span class="bad">revoked at #${o.revoked}</span>`}</td>
-    <td>${o.revoked === null && html`<button onClick=${() => act('Key rotated', () => call(`/api/keys/rotate/${o.officer}`, {}))}>Rotate</button>`}</td></tr>`)}</tbody></table>
+    <td>${o.revoked === null && html`<button onClick=${() => act('Key rotated', () => call(`/api/keys/rotate/${o.officer}`, {}))}>Rotate</button>`}<button class="grey" onClick=${() => look(o.officer)}>What did it sign?</button></td></tr>`)}</tbody></table>
+    ${rep && html`<div class="msg"><b>Stolen key drill: ${rep.officer}</b><p class="ok">Genuine, issued by the department: ${rep.genuine.length} entries</p><p class="bad">Forged, never issued by the department: ${names(rep.forged)}</p><p>Already declared forged: ${names(rep.disowned)}</p>
+      <button class="red" onClick=${() => act('Key replaced. Forged entries are declared forged in public, and genuine papers stay valid.', () => call('/api/keys/contain/' + rep.officer, {}))}>Key stolen: replace it and disown forgeries</button></div>`}
     <div class="row"><div><h2>Trusted keys (scan once)</h2><img class="qr" src=${'/api/qr/keys.svg?' + s.log_size} alt="Trusted keys QR" /></div><div><h2>Latest checkpoint</h2><img class="qr" src=${'/api/qr/checkpoint.svg?' + s.log_size} alt="Checkpoint QR" /><p><a href="/api/checkpoint.txt" target="_blank">C2SP text format</a></p></div></div>`;
+}
+// ---- village map: a made-up village. The shapes are drawn from the record number only.
+const COLOR = { green: '#7fb58a', amber: '#e6b450', red: '#c63f3a', revoked: '#9aa3af' }, COLS = 5, W = 150, H = 108;
+const jit = (x, y) => { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n) - .5; };
+const pt = (x, y) => [x * W + (x % COLS ? jit(x, y) * 46 : 0) + 8, y * H + jit(y, x) * 34 + 24];
+function Map({ s, act }) {
+  const [plots, setPlots] = useState([]), [sel, setSel] = useState(''), [line, setLine] = useState([]), [when, setWhen] = useState(1000);
+  const alerts = s.alerts.map(a => a.kind + a.detail).join('|');
+  useEffect(() => { call('/api/plots').then(setPlots); }, [s.log_size, alerts]);
+  useEffect(() => { setLine([]); if (sel) call('/api/timeline/REV-PUNE/' + encodeURIComponent(sel)).then(setLine).catch(() => setLine([])); }, [sel, s.log_size, alerts]);
+  const p = plots.find(x => x.record_id === sel), rows = Math.ceil(plots.length / COLS), path = '/REV-PUNE/' + encodeURIComponent(sel);
+  const start = line.length ? line[0].from_ms : 0, end = Date.now(), at = start + (end - start) * when / 1000;
+  const then = line.filter(v => v.from_ms <= at + 1).pop();
+  const day = ms => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  return html`<h2>Village map</h2><p class="key">Made-up village. Click a plot.<span style=${{ background: COLOR.green }}></span>matches the log<span style=${{ background: COLOR.amber }}></span>suspicious change<span style=${{ background: COLOR.red }}></span>tampered or forged<span style=${{ background: COLOR.revoked }}></span>revoked</p>
+    <div class="row"><div style=${{ flex: 1.5 }}><svg viewBox=${`0 0 ${COLS * W + 16} ${rows * H + 48}`} role="group" aria-label="Village map" style=${{ width: '100%', background: '#dfe6d5', borderRadius: 8 }}>
+    ${plots.map((q, i) => [q, i]).sort((x, y) => (x[0].record_id === sel) - (y[0].record_id === sel)).map(([q, i]) => { const c = i % COLS, r = Math.floor(i / COLS), a = [pt(c, r), pt(c + 1, r), pt(c + 1, r + 1), pt(c, r + 1)], cx = a.reduce((n, v) => n + v[0], 0) / 4, cy = a.reduce((n, v) => n + v[1], 0) / 4, go = () => { setSel(q.record_id); setWhen(1000); };
+      return html`<g key=${q.record_id + q.status} class=${q.status === 'red' ? 'hit' : ''}><polygon class=${'plot' + (sel === q.record_id ? ' sel' : '')} tabIndex="0" role="button" aria-label=${`${q.record_id}: ${q.status}`} points=${a.map(v => v.join(',')).join(' ')} fill=${COLOR[q.status]} onClick=${go} onKeyDown=${e => e.key === 'Enter' && go()} />
+        <text x=${cx} y=${cy - 3} textAnchor="middle" fontSize="15" fontWeight="600" fill=${q.status === 'red' ? '#fff' : '#1d2430'}>${q.record_id.replace('712-PUNE-', 'Plot ').replace('712-BACKDATED-', 'Backdated ')}</text>
+        <text x=${cx} y=${cy + 15} textAnchor="middle" fontSize="12" fill=${q.status === 'red' ? '#fff' : '#1d2430'}>${q.fields ? q.fields.owner : q.status === 'red' ? 'no such row in database' : ''}</text></g>`; })}</svg></div>
+    <div>${!p ? html`<p>Pick a plot to see its owner, its history and its alarms.</p>` : html`<h2>${p.record_id} v${p.version}</h2>
+      ${p.status === 'red' ? html`<p class="bad"><b>${p.flags.join(', ')}</b>${p.changed ? `: ${p.changed.map(k => label(k)).join(', ')} no longer matches the log` : ''}</p>` : p.status === 'amber' ? html`<p><b>${p.flags.join(', ')}</b></p>` : p.status === 'revoked' ? html`<p>Revoked</p>` : html`<p class="ok">Database, log and witnesses agree.</p>`}
+      ${line.length > 0 && html`<label for="when" style=${{ display: 'block' }}><b>Time machine: ${day(at)}</b></label><input id="when" type="range" min="0" max="1000" value=${when} onChange=${e => setWhen(+e.target.value)} aria-valuetext=${day(at)} />
+        ${then && html`<table><tbody><tr><td>Owner then</td><td><b>${then.fields.owner}</b></td></tr><tr><td>Version</td><td>v${then.version}, from ${day(then.from_ms)}</td></tr><tr><td>Reason</td><td>${then.reason}</td></tr><tr><td>Signed by</td><td>${then.officer}${then.second_officer ? ' + ' + then.second_officer : ''}</td></tr>
+          <tr><td>Proof</td><td class=${then.matches_log ? 'ok' : 'bad'}>${then.matches_log ? `matches log entry #${then.index}` : `does NOT match log entry #${then.index}`}</td></tr></tbody></table>${then.imported && html`<p><small>This version was imported from old records on ${day(then.logged_ms)}. The log proves it has not changed since then, not that the old date was right.</small></p>`}`}`}
+      <p>${p.fields && html`<a href=${'/certificate.html?dept=REV-PUNE&id=' + encodeURIComponent(sel)} target="_blank">Print with QR</a> · `}<a href="/verify.html?bank" target="_blank">Bank counter</a> · <a href=${'/api/evidence' + path + '.zip'}>Evidence pack</a></p>
+      ${p.fields && html`<button class="red" onClick=${() => act('An insider changed the owner in the database, without the log', () => call('/api/attack/insider_edit', { dept: 'REV-PUNE', record_id: sel }))}>Insider: change the owner</button><button class="red" onClick=${() => act('An insider deleted the row', () => call('/api/attack/delete', { dept: 'REV-PUNE', record_id: sel }))}>Insider: delete the row</button>`}
+      <button onClick=${() => act('Rows repaired from the citizen’s copy', () => call('/api/repair', {}))}>Repair from citizen’s copy</button>`}</div></div>`;
+}
+// ---- fraud patterns: officer -> plot -> buyer
+function Patterns({ s, act }) {
+  const [d, setD] = useState({ links: [], findings: [] }); useEffect(() => { call('/api/patterns').then(setD); }, [s.log_size]);
+  const links = d.links.slice(-12), col = f => [...new Set(links.map(f))], off = col(x => x.officer + (x.second ? ' + ' + x.second : '')), recs = col(x => x.record_id), buy = col(x => x.buyer);
+  const h = Math.max(off.length, recs.length, buy.length, 1) * 46 + 40, y = (list, v) => (list.indexOf(v) + .5) * (h - 20) / list.length + 10, bad = new Set(d.findings.flatMap(f => f.records));
+  const box = (x, yy, text, hot) => html`<g key=${x + text}><rect x=${x - 125} y=${yy - 16} width="250" height="32" rx="6" fill="#fff" stroke=${hot ? '#b3261e' : '#9aa3af'} strokeWidth=${hot ? 2 : 1} /><text x=${x} y=${yy + 5} textAnchor="middle" fontSize="14">${text.length > 32 ? text.slice(0, 31) + '…' : text}</text></g>`;
+  return html`<h2>Fraud patterns</h2><p><small>Auditor's view: buyer names come from the department database, not the public log. A pattern is a reason to look, not proof of a crime.</small></p>
+    <button class="red" onClick=${() => act('Two officers signed four “typo fixes” that moved land to one buyer', () => call('/api/attack/scam', {}))}>Run a Pune-style scam</button>
+    ${d.findings.map((f, i) => html`<p class="bad" key=${i}><b>${f.text}</b>: ${f.records.join(', ')}</p>`)}
+    ${links.length ? html`<svg viewBox=${`0 0 1000 ${h}`} style=${{ width: '100%' }} role="img" aria-label="Officers, plots and buyers linked by changes">
+      ${links.map((x, i) => { const o = y(off, x.officer + (x.second ? ' + ' + x.second : '')), r = y(recs, x.record_id), b = y(buy, x.buyer), c = bad.has(x.record_id) ? '#b3261e' : '#9aa3af'; return html`<g key=${i} stroke=${c} strokeWidth="2" fill="none"><path d=${`M255 ${o}C330 ${o} 300 ${r} 375 ${r}`} /><path d=${`M625 ${r}C700 ${r} 670 ${b} 745 ${b}`} /></g>`; })}
+      ${off.map(v => box(130, y(off, v), v, links.some(x => v.startsWith(x.officer) && bad.has(x.record_id))))}${recs.map(v => box(500, y(recs, v), v, bad.has(v)))}${buy.map(v => box(870, y(buy, v), v, links.some(x => x.buyer === v && bad.has(x.record_id))))}</svg>` : html`<p class="ok">No ownership changes yet, so nothing to link.</p>`}`;
+}
+function States({ s, act }) {
+  const [d, setD] = useState([]); useEffect(() => { call('/api/states').then(setD); const i = setInterval(() => call('/api/states').then(setD).catch(() => {}), 2000); return () => clearInterval(i); }, []);
+  return html`<h2>States that vouch for each other</h2><p>Each state's log stores the other's signed checkpoints. To rewrite one state's history, you would have to rewrite the other's too.</p>
+    <table><thead><tr><th>This log</th><th>holds checkpoints of</th><th>Stored</th><th>Newest covers</th><th>In entry</th></tr></thead><tbody>${d.map(x => html`<tr key=${x.holder}><td>${x.holder}</td><td>${x.peer}</td><td>${x.count}</td><td>${x.size} entries</td><td>#${x.index}</td></tr>`)}</tbody></table>
+    <h2>Worst case</h2><p>The log operator and all three witnesses secretly agree to rewrite our history.</p><button class="red" onClick=${() => act('All three witnesses signed the forgery. State B’s stored checkpoint gave it away.', () => call('/api/attack/all_collude', {}))}>Everyone at home colludes</button>
+    ${s.alerts.filter(a => a.kind === 'PEER_REWRITTEN').map((a, i) => html`<p class="bad" key=${i}><b>PEER_REWRITTEN</b> ${a.detail}</p>`)}`;
 }
 function Break({ act, forged, setForged }) {
   const [r, setR] = useState(null);
@@ -106,14 +162,14 @@ function Break({ act, forged, setForged }) {
     ${forged ? html`<h2>Forged checkpoint</h2><p>Scan this with a phone that has already checked a real record: the phone catches the second version.</p><img class="qr" src=${'/api/qr/forged.svg?' + forged} alt="Forged checkpoint QR" />` : ''}`;
 }
 function App() {
-  const [s, setS] = useState(null), [tab, setTab] = useState('Records'), [msg, setMsg] = useState(''), [forged, setForged] = useState(0);
+  const [s, setS] = useState(null), [tab, setTab] = useState(decodeURIComponent(location.hash.slice(1)) || 'Records'), [msg, setMsg] = useState(''), [forged, setForged] = useState(0);
   const load = () => call('/api/state').then(setS).catch(e => setMsg(e.message));
   useEffect(() => { load(); const i = setInterval(load, 2000); return () => clearInterval(i); }, []);
   const act = async (label, fn) => { try { await fn(); setMsg(label); } catch (e) { setMsg('Not done: ' + e.message); } load(); };
   if (!s) return html`<p>Loading…</p>`;
-  const Tab = { Records, Issue, Alerts, RTI: Rti, Tenders, Keys, 'Break SaKSI': Break }[tab];
-  return html`<header><b>SaKSI साक्षी</b><nav>${['Records', 'Issue', 'Alerts', 'RTI', 'Tenders', 'Keys', 'Break SaKSI'].map(x => html`<button key=${x} class=${x === tab ? 'on' : ''} onClick=${() => { setTab(x); setMsg(''); }}>${x}</button>`)}</nav>
-    <span>${s.log_size} log entries · ${s.checkpoint ? Object.keys(s.checkpoint.witness_sigs).length : 0} witnesses signed · <span class=${s.alerts.length ? 'bad' : 'ok'}>${group(s.alerts).length} alerts</span></span><a href="/">Dashboard</a><a href="/verify.html">Verifier</a></header>
+  const Tab = { Records, Issue, Map, Patterns, States, Alerts, RTI: Rti, Tenders, Keys, 'Break SaKSI': Break }[tab] || Records;
+  return html`<header><b>SaKSI साक्षी</b><nav>${['Records', 'Issue', 'Map', 'Alerts', 'Patterns', 'RTI', 'Tenders', 'Keys', 'States', 'Break SaKSI'].map(x => html`<button key=${x} class=${x === tab ? 'on' : ''} onClick=${() => { setTab(x); setMsg(''); history.replaceState(null, '', '#' + encodeURIComponent(x)); }}>${x}</button>`)}</nav>
+    <span>${s.log_size} entries · ${s.checkpoint ? Object.keys(s.checkpoint.witness_sigs).length : 0} witnesses · <span class=${s.alerts.length ? 'bad' : 'ok'}>${group(s.alerts).length} ${group(s.alerts).length === 1 ? 'alert' : 'alerts'}</span></span><a href="/">Dashboard</a><a href="/verify.html">Verifier</a></header>
     <main>${msg && html`<div class="msg" role="status">${msg}</div>`}<${Tab} s=${s} act=${act} forged=${forged} setForged=${setForged} /></main>`;
 }
 ReactDOM.createRoot(document.getElementById('app')).render(html`<${App} />`);
