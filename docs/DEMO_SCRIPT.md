@@ -15,4 +15,19 @@ Start clean: `python run_demo.py --reset`. Dashboard for steps 2 and 4–8, cons
    Revoke it → 🟡 "REVOKED".
 10. **Close (20 s)** — `pytest`: all tests pass; power is split; say what offline checking cannot prove.
 
+## The new features (pick 3 or 4 for the video)
+Do these in this order, on a fresh start. Open `/console.html#Map` and `/verify.html?bank` side by side.
+
+1. **Map and bank** — print plot 1, scan it at the bank → ACCEPT. Map → plot 1 → "Insider: change the owner" → it turns
+   red. Scan the same paper → HOLD. Print again and scan → REFUSE. "Repair from citizen's copy" → green.
+2. **Time machine** — plot 9, drag the slider: four owners since 2018. Say that old dates are imported, not proven.
+3. **Fraud pattern** — Patterns → "Run a Pune-style scam" → two officers, four plots, one buyer.
+4. **Two states** — States → "Everyone at home colludes" → State B's stored checkpoint exposes it.
+5. **RTI receipt** — RTI → file an application → print the receipt → scan it.
+6. **Stolen key** — Break SaKSI → "Use a stolen key" → Keys → talathi_01 → "What did it sign?" → "Key stolen".
+   An old paper still scans green.
+7. **Who looked** — open a plot in Records, then scan its paper → "Who opened this record?".
+8. **Share less** — a degree certificate → "Share only some details" → tick Degree → scan.
+9. **Read aloud** — switch to मराठी and press 🔊. Check first that the phone has a Marathi or Hindi voice.
+
 If there is time: RTI report card, sealed bids, evidence pack, a blind attack from "Break SaKSI".

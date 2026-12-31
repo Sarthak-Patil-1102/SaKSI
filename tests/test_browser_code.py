@@ -43,6 +43,9 @@ def test_browser_code_agrees_with_python():
         "unknown_log": case(qr.pack(b.bundle("REV-STB", "712-STB-001")), before | {"others": {}}),
         "stale": case(first["712-PUNE-004"], dict(t, saved_ms=1)),
         "log_sig": case(first["712-PUNE-004"], dict(t, log=b.log.key.public_b64)),
+        "shared": case(qr.pack(s.share("REV-PUNE", "712-PUNE-004", ["village"]))),
+        "disowned": case(first["712-PUNE-004"], dict(t, disowned={"REV-PUNE": [s.depts["REV-PUNE"].latest(
+            "712-PUNE-004")["log_index"]]})),
         "quorum": case(first["712-PUNE-004"], dict(t, witnesses={})),
     }
     root = s.latest_cp.map_root
@@ -53,7 +56,9 @@ def test_browser_code_agrees_with_python():
                           "proof": [h.hex() for h in merkle.consistency_proof(a, leaves[:n])]}
             for n in range(1, 21) for a in range(1, n + 1)}
     cons["bad"] = dict(cons["c5_9"], a="00" * 32)
-    data = {"records": records, "maps": {k: {"proof": v, "root": root} for k, v in maps.items()}, "consistency": cons,
+    rec = s.rti.receipt("APP-002", s.latest_cp)
+    receipts = {"receipt_ok": qr.pack_json("SKR1:", rec), "receipt_bad": qr.pack_json("SKR1:", dict(rec, question="?"))}
+    data = {"records": records, "receipts": receipts, "maps": {k: {"proof": v, "root": root} for k, v in maps.items()}, "consistency": cons,
             "trust": t, "keysQr": qr.pack_json("SKT1:", t), "cpQr": qr.pack_json("SKC1:", s.latest_cp.to_dict())}
     # .mjs in a folder without package.json: Node 20 needs the flag to read web/*.js as modules
     run = subprocess.run([NODE, "--experimental-default-type=module", str(ROOT / "tests/browser_check.mjs")],
@@ -63,9 +68,11 @@ def test_browser_code_agrees_with_python():
                              capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     out = json.loads(run.stdout.strip().splitlines()[-1])
-    want = {"newer_online": "newer", "two_signers": "ok_offline", "revoked_new": "revoked", "other_state": "ok_offline"}
+    want = {"newer_online": "newer", "two_signers": "ok_offline", "revoked_new": "revoked", "other_state": "ok_offline", "shared": "ok_offline"}
     for name in records:
         assert out[name] == want.get(name, name)
+    for name in receipts:
+        assert out[name] == name
     for name in maps:
         assert out[name] == name
     assert all(out[c] is (c != "bad") for c in cons)

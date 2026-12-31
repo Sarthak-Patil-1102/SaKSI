@@ -11,5 +11,5 @@ sqlite3 saksi-data/REV-PUNE.db "UPDATE records SET fields=replace(fields,'Patil'
 The alert appears within about 2 seconds. Deleting rows and inserting new ones works too.
 
 **Rules:** you win if a changed, deleted or backdated record raises no alert and its paper still shows green.
-Not counted, because we already say we cannot stop them (see THREAT_MODEL.md): a false first entry, all three
-witnesses colluding, and editing the running program itself.
+Not counted, because we already say we cannot stop them (see THREAT_MODEL.md): a false first entry, everyone
+in both states colluding, and editing the running program itself.

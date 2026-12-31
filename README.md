@@ -27,7 +27,7 @@ python run_demo.py                 # dashboard http://127.0.0.1:8000 · /console
 Tests and benchmark (extra libraries are only used to cross-check our code):
 ```bash
 pip install -r requirements-dev.txt
-pytest                             # 72 tests: RFC 6962 vectors, every attack, phone code vs Python
+pytest                             # 92 tests: RFC 6962 vectors, every attack, bad input, heavy use, phone code vs Python
 python scripts/benchmark.py        # 1 lakh records, attacks caught, false alarms -> docs/METRICS.md
 ```
 `run_demo.py --reset` starts fresh, `--lan` lets a phone on the same Wi-Fi scan, `--separate-witnesses`
@@ -47,7 +47,16 @@ runs each witness as its own process. Phone setup: [docs/PHONE_SETUP.md](docs/PH
 | RTI applications logged on arrival, on-time rates, overdue list, draft first appeal | `rti.py` |
 | Sealed-bid tenders | `tenders.py` |
 | Evidence pack with a draft BSA section 63(4) certificate | `evidence.py` |
-| A second state's log, verified with its own keys | `system.py` (`STATE_B`) |
+| Village map: a plot turns red when its record is edited or deleted | console → Map |
+| Time machine: who owned a plot on any date, each version checked against the log | console → Map |
+| Two state logs store each other's checkpoints, so even all our witnesses together cannot rewrite history | `federation.py`, console → States |
+| Bank counter: refuses land papers without a good proof, holds them if an alarm is open | `verify.html?bank` |
+| RTI receipt with a QR: proof that the office received the application | `rti.py`, `web/receipt.html` |
+| Fraud patterns: officers, plots and buyers linked in one picture | `patterns.py`, console → Patterns |
+| Stolen key drill: list what a key signed, replace it, declare forgeries; genuine papers stay green | `registry.py`, console → Keys |
+| Citizens see which official opened their record, and why | console → Records, phone |
+| Share only some fields, for example a degree without the marks | certificate page |
+| Results read aloud in English, Hindi or Marathi, if the phone has that voice | `web/verify.html` |
 | W3C Verifiable Credentials 2.0, C2SP checkpoint text, optional public timestamp | `vc.py`, `note.py`, `anchor.py` |
 
 Measured results: [docs/METRICS.md](docs/METRICS.md). Try to beat it: [docs/BREAK_SAKSI.md](docs/BREAK_SAKSI.md).
@@ -58,7 +67,7 @@ Measured results: [docs/METRICS.md](docs/METRICS.md). Try to beat it: [docs/BREA
 | `saksi/merkle.py`, `log.py`, `keys.py`, `canon.py` | Merkle log (RFC 6962/9162), proofs, signed checkpoints, canonical encoding | Sarthak Patil |
 | `saksi/records.py`, `departments.py`, `auditor.py` | Salted per-field hashing, 3 synthetic departments, DB-vs-log auditor | Piyush Pitre |
 | `saksi/witness.py`, `monitor.py`, `change_check.py` | 2-of-3 witness co-signing, monitors (split view, rollback, freeze), Smart Change Check | Saloni Srivastav |
-| `saksi/registry.py`, `record_map.py`, `tree.py`, `qr.py`, `rti.py`, `tenders.py`, `evidence.py`, `vc.py`, `note.py`, `anchor.py`, `remote_witness.py`, `web/console.html`, `web/qr.js`, `web/i18n.js`, `scripts/` | Officer keys, latest-version proofs, QR, RTI, tenders, evidence pack, standard formats, console, benchmark | Piyush Pitre |
+| `saksi/registry.py`, `record_map.py`, `tree.py`, `qr.py`, `rti.py`, `tenders.py`, `evidence.py`, `vc.py`, `note.py`, `anchor.py`, `remote_witness.py`, `federation.py`, `patterns.py`, `web/console.html`, `web/receipt.html`, `web/qr.js`, `web/i18n.js`, `scripts/` | Officer keys, latest-version proofs, QR, RTI, tenders, evidence pack, standard formats, console, benchmark | Piyush Pitre |
 | `saksi/system.py`, `verifier.py`, `server.py`, `web/` | Wiring, reference verifier, API, dashboard, offline phone verifier, attack lab | Khadija Godme |
 
 Docs: [Architecture](docs/ARCHITECTURE.md) · [Threat model](docs/THREAT_MODEL.md) · [Data](docs/DATA_GENERATION.md) · [Demo script](docs/DEMO_SCRIPT.md) · [Security notes](SECURITY.md)

@@ -20,13 +20,18 @@
   (issue|correct|revoke), field_hashes{field: sha256}, prev_leaf, officer, officer_key, officer_sig, reason,
   issued_ms, change_check?, approvals?, second_officer?, second_key?, second_sig?, claimed_ms?`
 - **Other entry types**: `key_event`, `blocked_change`, `rti_application`, `rti_answer`, `tender_open`,
-  `bid_commit`, `tender_close`, `bid_reveal`. All are signed by an officer (key events by the department key).
+  `bid_commit`, `tender_close`, `bid_reveal`, `access` (who opened a record), `import_closed`, `disown` (needs two
+  officers). All are signed by an officer (key events by the department key). `peer_checkpoint` holds another
+  state's checkpoint, which carries that state's own signatures.
 - **Leaf hash** = SHA-256(0x00 ‖ canonical(entry)) · **Node** = SHA-256(0x01 ‖ L ‖ R)
 - **Checkpoint**: `origin, size, root, timestamp_ms, map_root` signed by the log; `witness_sigs{name: sig}`
 - **QR** (~1.1 KB in the demo, ~1.4 KB at 1 lakh records): `fields, salts, meta (entry minus field_hashes), index,
   proof, checkpoint` with 2 witness signatures. `"SK1:" + base45(length | zlib(JSON) | raw hashes and signatures)`.
   The phone recomputes `field_hashes` from the fields (a hash in the QR is never trusted), then the person
   compares the fields on screen with the paper.
+- **Shared copy**: `hidden{field: hash}` replaces the fields the holder leaves out. Their salts are left out too, so
+  the values cannot be guessed. The phone names what is hidden.
+- **RTI receipt QR** (`SKR1:`): the application entry, question, salt, inclusion proof and checkpoint.
 - **Latest-version map** (`record_map.py`): sparse Merkle tree, record ID -> latest version. Its root is in the
   checkpoint. Witnesses sign that root; monitors rebuild the map from the log and check it is right.
 - **Phone lists**: officer keys and newer versions, signed by the log and saved for offline use. The log and
